@@ -6,7 +6,54 @@ const { Pool } = require('pg');
 const { Telegraf, Markup } = require('telegraf');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
 const cors = require('cors');
+
+// =========================================================================
+// 1. CENTRALIZED & LIVE-UPDATEABLE GAME / SERVER CONFIGURATION
+// =========================================================================
+const CONFIG = {
+    // Security & Integrations
+    ADMIN_SECRET: process.env.ADMIN_SECRET || 'super_secret_dash_admin_2026',
+    KENO_SHARED_SECRET: process.env.KENO_SHARED_SECRET || 'FAST_KENO_DASH_SECRET_KEY_2026',
+    REQUIRE_TG_AUTH: process.env.REQUIRE_TG_AUTH === 'true',
+    WEBAPP_URL: process.env.WEBAPP_URL || 'https://dashbingo.onrender.com',
+    CHANNEL_ID: process.env.CHANNEL_ID || '@DashBingo',
+
+    // Verifi V5 Payment Gateway
+    VERIFY_API_URL: process.env.TELEBIRR_API_URL || process.env.VERIFY_API_URL || 'https://verifiy-server.app.aletcloud.com/api/verify',
+    VERIFY_SECRET_TOKEN: process.env.TELEBIRR_SECRET_TOKEN || process.env.VERIFY_SECRET_TOKEN || 'Verifi_Prod_9842_Aymen_X9!2026',
+
+    // Wallet Rules
+    MINIMUM_DEPOSIT: Number(process.env.MINIMUM_DEPOSIT || 50),
+    MIN_WITHDRAW: Number(process.env.MIN_WITHDRAW || 100),
+    MAX_WITHDRAW: Number(process.env.MAX_WITHDRAW || 5000),
+    WITHDRAW_FEE_RATE: Number(process.env.WITHDRAW_FEE_RATE || 0.05),
+    DAILY_WITHDRAW_LIMIT: Number(process.env.DAILY_WITHDRAW_LIMIT || 2),
+
+    // Bingo Engine Rules (Updateable at runtime via /api/admin/config)
+    CARD_PRICE: Number(process.env.CARD_PRICE || 10),
+    HOUSE_COMMISSION: Number(process.env.HOUSE_COMMISSION || 0.20),
+    SELECTION_SECONDS: Number(process.env.SELECTION_SECONDS || 30),
+    CALL_INTERVAL_MS: Number(process.env.CALL_INTERVAL_MS || 2400),
+    RESET_DELAY_MS: Number(process.env.RESET_DELAY_MS || 3000),
+
+    // Demo Bots (Reduced from ~350 down to max 250 cards)
+    ENABLE_DEMO_BOTS: process.env.ENABLE_DEMO_BOTS !== 'false',
+    BOT_MAX_CARDS_PER_ROUND: Number(process.env.BOT_MAX_CARDS_PER_ROUND || 250),
+    BOT_BATCH_MIN: Number(process.env.BOT_BATCH_MIN || 7),
+    BOT_BATCH_MAX: Number(process.env.BOT_BATCH_MAX || 10),
+    BOT_CARD_MAX_INDEX: Number(process.env.BOT_CARD_MAX_INDEX || 999),
+
+    // Lucky Mode
+    TEST_LUCKY_MODE: process.env.TEST_LUCKY_MODE === 'true',
+    LUCKY_WIN_CHANCE: Number(process.env.LUCKY_WIN_CHANCE || 1),
+
+    // DB Retention (Prevents DB from filling up!)
+    LOG_RETENTION_DAYS: Number(process.env.LOG_RETENTION_DAYS || 7),
+    ROUND_RETENTION_DAYS: Number(process.env.ROUND_RETENTION_DAYS || 30),
+    CACHE_TTL_MS: 60 * 1000
+};
 
 const app = express();
 const server = http.createServer(app);
@@ -16,11 +63,9 @@ app.use(cors({ origin: '*' }));
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(__dirname));
 
-// ================= SECURITY HELPERS ================= //
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'super_secret_dash_admin_2026';
-const KENO_SHARED_SECRET = process.env.KENO_SHARED_SECRET || 'FAST_KENO_DASH_SECRET_KEY_2026';
-const REQUIRE_TG_AUTH = process.env.REQUIRE_TG_AUTH === 'true';
-
+// =========================================================================
+// 2. SECURITY HELPERS
+// =========================================================================
 function safeCompare(a, b) {
     if (typeof a !== 'string' || typeof b !== 'string') return false;
     const bufA = Buffer.from(a);
@@ -62,22 +107,32 @@ function resolveTelegramUser(req, res, next) {
         req.verifiedTelegramId = verifiedId;
         return next();
     }
-    if (REQUIRE_TG_AUTH) {
+    if (CONFIG.REQUIRE_TG_AUTH) {
         return res.status(401).json({ error: 'Telegram authentication required' });
     }
     next();
 }
 
-// ================= DATABASE CONNECTION (NEON POSTGRES) ================= //
+function checkAdminAuth(req, res, next) {
+    const key = String(req.headers['x-admin-key'] || req.query.admin_key || '');
+    if (!key || !safeCompare(key, CONFIG.ADMIN_SECRET)) {
+        return res.status(403).json({ error: 'ያልተፈቀደ መዳረሻ! የተሳሳተ የአድሚን ቁልፍ።' });
+    }
+    next();
+}
+
+// =========================================================================
+// 3. DATABASE CONNECTION (OPTIMIZED POOL & LIGHTWEIGHT INDEXES)
+// =========================================================================
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.DATABASE_URL?.includes('localhost') ? false : { rejectUnauthorized: false },
-    max: 30,
-    idleTimeoutMillis: 30000,
+    max: 15,
+    idleTimeoutMillis: 20000,
     connectionTimeoutMillis: 10000
 });
 
-pool.on('error', (err) => console.error('Neon DB Pool Error:', err.message));
+pool.on('error', (err) => console.error('Postgres Pool Error:', err.message));
 
 (async () => {
     try {
@@ -108,10 +163,10 @@ pool.on('error', (err) => console.error('Neon DB Pool Error:', err.message));
                 gross_amount NUMERIC(12, 2) DEFAULT NULL,
                 fee_amount NUMERIC(12, 2) DEFAULT 0.00,
                 sms_text TEXT,
-                sms_hash VARCHAR(64) UNIQUE,
-                trx_ref VARCHAR(64) UNIQUE,
-                order_id VARCHAR(64) UNIQUE,
-                external_ref VARCHAR(128) UNIQUE,
+                sms_hash VARCHAR(64),
+                trx_ref VARCHAR(64),
+                order_id VARCHAR(64),
+                external_ref VARCHAR(128),
                 account_number VARCHAR(100),
                 account_name VARCHAR(100),
                 status VARCHAR(20) DEFAULT 'PENDING',
@@ -125,7 +180,7 @@ pool.on('error', (err) => console.error('Neon DB Pool Error:', err.message));
                 total_cards INT DEFAULT 0,
                 pool_prize NUMERIC(12, 2) DEFAULT 0.00,
                 owner_rake NUMERIC(12, 2) DEFAULT 0.00,
-                winner_id INT REFERENCES users(id),
+                winner_id INT REFERENCES users(id) ON DELETE SET NULL,
                 winning_card_number INT,
                 status VARCHAR(20) DEFAULT 'COMPLETED',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -151,32 +206,42 @@ pool.on('error', (err) => console.error('Neon DB Pool Error:', err.message));
             ALTER TABLE transactions ADD COLUMN IF NOT EXISTS gross_amount NUMERIC(12, 2) DEFAULT NULL;
             ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fee_amount NUMERIC(12, 2) DEFAULT 0.00;
             ALTER TABLE transactions ADD COLUMN IF NOT EXISTS external_ref VARCHAR(128);
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_trx_ref ON transactions (trx_ref) WHERE trx_ref IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_order_id ON transactions (order_id) WHERE order_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_sms_hash ON transactions (sms_hash) WHERE sms_hash IS NOT NULL;
             CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_external_ref ON transactions (external_ref) WHERE external_ref IS NOT NULL;
+
+            CREATE INDEX IF NOT EXISTS idx_tx_user_created ON transactions (user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_tx_type_status_created ON transactions (type, status, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_users_weekly ON users (cards_bought_this_week DESC) WHERE cards_bought_this_week > 0;
+            CREATE INDEX IF NOT EXISTS idx_users_total_won ON users (total_won DESC) WHERE total_won > 0;
+            CREATE INDEX IF NOT EXISTS idx_rounds_created ON bingo_rounds (created_at DESC);
         `);
-        console.log('✅ Dash Bingo Database Schema verified safely.');
+        console.log('✅ Dash Bingo Database Schema & Optimized Indexes ready.');
     } catch (e) {
-        console.error('Migration notice:', e.message);
+        console.error('Schema/Migration notice:', e.message);
     }
 })();
 
-// ================= STATIC ROUTES ================= //
-app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
-app.get('/index.html', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
-app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')));
-app.get('/admin.html', (req, res) => res.sendFile(path.join(__dirname, 'admin.html')));
-
-function checkAdminAuth(req, res, next) {
-    const key = String(req.headers['x-admin-key'] || req.query.admin_key || '');
-    if (!key || !safeCompare(key, ADMIN_SECRET)) {
-        return res.status(403).json({ error: 'ያልተፈቀደ መዳረሻ! የተሳሳተ የአድሚን ቁልፍ።' });
-    }
-    next();
+// =========================================================================
+// 4. STATIC ROUTES (SAFE AGAINST MISSING HTML IN BACKEND REPO)
+// =========================================================================
+function sendStaticOrOk(fileName, res) {
+    const fullPath = path.join(__dirname, fileName);
+    if (fs.existsSync(fullPath)) return res.sendFile(fullPath);
+    return res.json({ status: 'ok', service: 'Dash Bingo Server', round: gameState?.roundNumber || 1001 });
 }
+app.get('/', (req, res) => sendStaticOrOk('index.html', res));
+app.get('/index.html', (req, res) => sendStaticOrOk('index.html', res));
+app.get('/admin', (req, res) => sendStaticOrOk('admin.html', res));
+app.get('/admin.html', (req, res) => sendStaticOrOk('admin.html', res));
+app.get('/health', (req, res) => res.json({ status: 'ok', uptime: process.uptime() }));
 
-// ================= TELEGRAM BOT & NOTIFICATIONS ================= //
+// =========================================================================
+// 5. TELEGRAM BOT & NOTIFICATIONS
+// =========================================================================
 const bot = new Telegraf(process.env.BOT_TOKEN);
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://dashbingo.onrender.com';
-const CHANNEL_ID = '@DashBingo';
 
 async function sendTelegramNotification(telegramId, message) {
     try {
@@ -187,11 +252,40 @@ async function sendTelegramNotification(telegramId, message) {
     }
 }
 
-// ================= VERIFI V5 CREDENTIALS & REGEX (FT + V2 + TELEBIRR) ================= //
-const TELEBIRR_API_URL = process.env.TELEBIRR_API_URL || process.env.VERIFY_API_URL || 'https://verifiy-server.app.aletcloud.com/api/verify';
-const TELEBIRR_SECRET_TOKEN = process.env.TELEBIRR_SECRET_TOKEN || process.env.VERIFY_SECRET_TOKEN || 'Verifi_Prod_9842_Aymen_X9!2026';
-const MINIMUM_DEPOSIT = 50;
+bot.start(async (ctx) => {
+    const { id, first_name, username } = ctx.from;
+    const startPayload = ctx.startPayload || '';
 
+    let referrerId = null;
+    if (startPayload.startsWith('ref_')) {
+        const parsed = parseInt(startPayload.replace('ref_', ''), 10);
+        if (!isNaN(parsed) && parsed !== id) referrerId = parsed;
+    }
+
+    try {
+        await pool.query(
+            `INSERT INTO users (telegram_id, first_name, username, referred_by) 
+             VALUES ($1, $2, $3, $4) 
+             ON CONFLICT (telegram_id) DO UPDATE 
+             SET first_name = EXCLUDED.first_name, username = EXCLUDED.username`,
+            [id, first_name || 'ተጫዋች', username || '', referrerId]
+        );
+
+        ctx.reply(
+            `እንኳን ወደ <b>Dash Bingo ⚡</b> በደህና መጡ!\n\nበቴሌብር እና በንግድ ባንክ (CBE) ተቀማጭ በማድረግ አሁኑኑ መጫወት ይጀምሩ፦`,
+            {
+                parse_mode: 'HTML',
+                ...Markup.inlineKeyboard([[Markup.button.webApp('🎮 Play Dash Bingo', CONFIG.WEBAPP_URL)]])
+            }
+        );
+    } catch (err) {
+        console.error('Bot start error:', err);
+    }
+});
+
+// =========================================================================
+// 6. PAYMENT PARSER (TELEBIRR + CBE FT + CASE-SENSITIVE V2)
+// =========================================================================
 function parsePaymentInput(input, method = 'TELEBIRR') {
     const text = String(input || '').trim();
     let ref = null;
@@ -202,7 +296,6 @@ function parsePaymentInput(input, method = 'TELEBIRR') {
         if (ftMatch) {
             ref = ftMatch[1].toUpperCase();
         } else {
-            // Preserve exact case for CBE v2-... receipt token
             const v2Match = text.match(/(?:cbe\.com\.et\/)?\b(v2-[A-Za-z0-9_-]{6,})/i);
             if (v2Match) {
                 ref = 'v2-' + v2Match[1].replace(/^v2-/i, '');
@@ -234,8 +327,8 @@ function parsePaymentInput(input, method = 'TELEBIRR') {
 
 // ================= AGENT STATUS ================= //
 let agentStatus = {
-    telebirr: { name: "Aymen (Telebirr)", handle: "@Dashagent1", account: "0996910607", isOnline: true },
-    cbe: { name: "Aymen (CBE Bank)", handle: "@Dashagent1", account: "1000562339427", isOnline: true }
+    telebirr: { name: 'Aymen (Telebirr)', handle: '@Dashagent1', account: '0996910607', isOnline: true },
+    cbe: { name: 'Aymen (CBE Bank)', handle: '@Dashagent1', account: '1000562339427', isOnline: true }
 };
 
 app.get('/api/agents/status', (req, res) => res.json(agentStatus));
@@ -247,58 +340,23 @@ app.post('/api/admin/agents/toggle', checkAdminAuth, (req, res) => {
     res.json({ success: true, agentStatus });
 });
 
-bot.start(async (ctx) => {
-    const { id, first_name, username } = ctx.from;
-    const startPayload = ctx.startPayload || '';
-
-    let referrerId = null;
-    if (startPayload.startsWith('ref_')) {
-        const parsed = parseInt(startPayload.replace('ref_', ''), 10);
-        if (!isNaN(parsed) && parsed !== id) referrerId = parsed;
-    }
-
-    try {
-        await pool.query(
-            `INSERT INTO users (telegram_id, first_name, username, referred_by) 
-             VALUES ($1, $2, $3, $4) 
-             ON CONFLICT (telegram_id) DO UPDATE 
-             SET first_name = $2, username = $3`,
-            [id, first_name || 'ተጫዋች', username || '', referrerId]
-        );
-
-        ctx.reply(
-            `እንኳን ወደ <b>Dash Bingo ⚡</b> በደህና መጡ!\n\nበቴሌብር እና በንግድ ባንክ (CBE) ተቀማጭ በማድረግ አሁኑኑ መጫወት ይጀምሩ፦`,
-            {
-                parse_mode: 'HTML',
-                ...Markup.inlineKeyboard([[Markup.button.webApp("🎮 Play Dash Bingo", WEBAPP_URL)]])
-            }
-        );
-    } catch (err) {
-        console.error("Bot start error:", err);
-    }
-});
-
-// ================= GAME ENGINE (BINGO) ================= //
-const CARD_PRICE = 10;
-const HOUSE_COMMISSION = 0.20;
-const SELECTION_SECONDS = 30;
-const ENABLE_DEMO_BOTS = process.env.ENABLE_DEMO_BOTS !== 'false';
-const TEST_LUCKY_MODE = process.env.TEST_LUCKY_MODE === 'true';
-const LUCKY_WIN_CHANCE = 1;
-
+// =========================================================================
+// 7. BINGO GAME ENGINE (NEW BOT NAMES + MAX 250 CAP + ZERO IDLE DB WRITES)
+// =========================================================================
 const BOT_NAMES = [
-    "የድል_ጎዳና ⚡", "💎 ብሩህ_አእምሮ ✨", "🦁 የአንበሳ_ፈለግ 🦅", "☕ የቡና_ሰዓት 🤎",
-    "🌙 የሌሊት_ጥላ 🌌", "🎵 የዜማ_ሞገድ 🎧", "❄️ ቀዝቃዛ_አየር 🧊", "🌍 የሀገሬ_ልጅ 🇪🇹",
-    "👑 የንግስና_ጊዜ 💫", "🌹 የፍቅር_ጉዞ 💕", "🍃 የተፈጥሮ_ድምጽ 🌿", "አቤል_ዘአበሻ",
-    "ሰላም_ለእግዚአብሔር", "ዮሐንስ_አሸናፊ", "ዳዊት_ብርሃኑ", "ማርያም_ምስክሬ",
-    "እድለኛው_ሰው", "ምስራቅ_ፀሐይ", "ፍቅሬ_ነህ", "ሐበሻዊው_ሰው",
-    "የአባይ_ልጅ", "የወንዙ_ሞገድ", "የተስፋ_ብርሃን", "༺ 𝕷𝖊𝖌𝖊𝖓𝖉 ༻"
+    'ብሩክ_አበበ ⚡', 'ሃና_ተስፋዬ 💎', 'ናሆም_ጌታቸው 🦁', 'መቅደስ_ታደሰ ✨',
+    'ሳሙኤል_ደሳለኝ 🔥', 'ቤተልሔም_ግርማ 🌸', 'ኪሩቤል_ሞላ 🎯', 'ራሄል_አየለ 👑',
+    'ዮናታን_በቀለ 🚀', 'ትዕግስት_ሀይሉ 💚', 'ኤርሚያስ_ሽፈራው 🦅', 'ሰላማዊት_ከበደ 🌟',
+    'ባምላክ_ወርቁ ☕', 'ፍሬህይወት_አለሙ 🎈', 'ሚኪያስ_ታምራት 🎧', 'ጽዮን_መኮንን 🌹',
+    'ዳንኤል_ዘውዱ 🛡️', 'ሄለን_አስፋው 💫', 'ያሬድ_ካሳሁን 🇪🇹', 'ሊዲያ_ብርሃኑ 🍀',
+    'አማኑኤል_ፋንታ ⚡', 'ሳራ_መስፍን 🏆', 'ተመስገን_አብርሃም 🎲', 'ማህሌት_ንጉሴ ✨',
+    'ዘካርያስ_ታዬ 🔥', 'ሩት_ገብሬ 💎'
 ];
 
 let gameState = {
     roundNumber: 1001,
     status: 'SELECTION',
-    countdown: SELECTION_SECONDS,
+    countdown: CONFIG.SELECTION_SECONDS,
     selectedCards: {},
     calledNumbers: [],
     currentNumber: null,
@@ -340,17 +398,28 @@ function checkWinner(card, called) {
     return diag1 || diag2;
 }
 
-function simulateMassivePurchases(count = 12) {
-    if (gameState.status !== 'SELECTION' || !ENABLE_DEMO_BOTS) return;
+function simulateBotPurchases() {
+    if (gameState.status !== 'SELECTION' || !CONFIG.ENABLE_DEMO_BOTS) return;
+
+    const currentBotCount = Object.values(gameState.selectedCards).filter(c => c.isBot).length;
+    if (currentBotCount >= CONFIG.BOT_MAX_CARDS_PER_ROUND) return;
+
+    const minB = Math.max(1, CONFIG.BOT_BATCH_MIN);
+    const maxB = Math.max(minB, CONFIG.BOT_BATCH_MAX);
+    const desired = Math.floor(Math.random() * (maxB - minB + 1)) + minB;
+    const count = Math.min(desired, CONFIG.BOT_MAX_CARDS_PER_ROUND - currentBotCount);
+    if (count <= 0) return;
 
     const takenNow = [];
+    const maxIdx = Math.max(50, Math.min(999, CONFIG.BOT_CARD_MAX_INDEX));
+
     for (let i = 0; i < count; i++) {
         let randomCard;
         let attempts = 0;
         do {
-            randomCard = Math.floor(Math.random() * 500) + 1;
+            randomCard = Math.floor(Math.random() * maxIdx) + 1;
             attempts++;
-        } while (gameState.selectedCards[randomCard] && attempts < 200);
+        } while (gameState.selectedCards[randomCard] && attempts < 120);
 
         if (gameState.selectedCards[randomCard]) continue;
         const botName = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
@@ -363,10 +432,12 @@ function simulateMassivePurchases(count = 12) {
         takenNow.push({ cardIndex: randomCard, userName: botName });
     }
 
+    if (takenNow.length === 0) return;
+
     const cardCount = Object.keys(gameState.selectedCards).length;
-    const totalPot = cardCount * CARD_PRICE;
-    gameState.totalPrize = totalPot * (1 - HOUSE_COMMISSION);
-    gameState.ownerProfit = totalPot * HOUSE_COMMISSION;
+    const totalPot = cardCount * CONFIG.CARD_PRICE;
+    gameState.totalPrize = totalPot * (1 - CONFIG.HOUSE_COMMISSION);
+    gameState.ownerProfit = totalPot * CONFIG.HOUSE_COMMISSION;
 
     for (const item of takenNow) {
         io.emit('card_taken', {
@@ -381,7 +452,7 @@ function simulateMassivePurchases(count = 12) {
 function resetGame() {
     gameState.roundNumber++;
     gameState.status = 'SELECTION';
-    gameState.countdown = SELECTION_SECONDS;
+    gameState.countdown = CONFIG.SELECTION_SECONDS;
     gameState.selectedCards = {};
     gameState.calledNumbers = [];
     gameState.currentNumber = null;
@@ -397,7 +468,7 @@ async function runBingoLoop() {
             io.emit('game_tick', { status: 'SELECTION', countdown: gameState.countdown });
 
             if (gameState.countdown > 1) {
-                simulateMassivePurchases(Math.floor(Math.random() * 5) + 10);
+                simulateBotPurchases();
             }
 
             if (gameState.countdown <= 0) {
@@ -405,8 +476,8 @@ async function runBingoLoop() {
                 if (cardCount >= 1) {
                     gameState.status = 'PLAYING';
                     gameState.calledNumbers = [];
-                    const totalPot = cardCount * CARD_PRICE;
-                    gameState.ownerProfit = totalPot * HOUSE_COMMISSION;
+                    const totalPot = cardCount * CONFIG.CARD_PRICE;
+                    gameState.ownerProfit = totalPot * CONFIG.HOUSE_COMMISSION;
                     gameState.totalPrize = totalPot - gameState.ownerProfit;
                     io.emit('round_started', {
                         roundNumber: gameState.roundNumber,
@@ -414,7 +485,7 @@ async function runBingoLoop() {
                         totalCards: cardCount
                     });
                 } else {
-                    gameState.countdown = SELECTION_SECONDS;
+                    gameState.countdown = CONFIG.SELECTION_SECONDS;
                 }
             }
         } else if (gameState.status === 'PLAYING') {
@@ -424,7 +495,7 @@ async function runBingoLoop() {
                 let nextNum;
                 let picked = false;
 
-                if (TEST_LUCKY_MODE && Math.random() * 100 < LUCKY_WIN_CHANCE) {
+                if (CONFIG.TEST_LUCKY_MODE && Math.random() * 100 < CONFIG.LUCKY_WIN_CHANCE) {
                     const realPlayerCards = Object.values(gameState.selectedCards).filter(c => !c.isBot);
                     if (realPlayerCards.length > 0) {
                         const targetCard = realPlayerCards[Math.floor(Math.random() * realPlayerCards.length)];
@@ -456,63 +527,68 @@ async function runBingoLoop() {
                     gameState.status = 'GAME_OVER';
                     const totalSplitPrize = Math.round((gameState.totalPrize / winners.length) * 100) / 100;
 
-                    const client = await pool.connect();
-                    try {
-                        await client.query('BEGIN');
-                        let realWinnerId = null;
+                    // DB Optimization: ZERO DB queries if no real player joined this round!
+                    const hasRealPlayer = Object.values(gameState.selectedCards).some(c => !c.isBot);
+                    if (hasRealPlayer) {
+                        const client = await pool.connect();
+                        try {
+                            await client.query('BEGIN');
+                            let realWinnerId = null;
 
-                        for (const win of winners) {
-                            if (win.userId && !win.isBot) {
-                                realWinnerId = win.userId;
-                                await client.query(
-                                    `UPDATE users 
-                                     SET real_balance = real_balance + $1,
-                                         balance = real_balance + $1,
-                                         total_won = total_won + $1 
-                                     WHERE id = $2`,
-                                    [totalSplitPrize, win.userId]
-                                );
-
-                                await client.query(
-                                    `INSERT INTO transactions (user_id, type, payment_method, amount, sms_text, status) 
-                                     VALUES ($1, 'BINGO_WIN', 'INTERNAL', $2, $3, 'APPROVED')`,
-                                    [win.userId, totalSplitPrize, `Round #${gameState.roundNumber} Winner (Card #${win.cardIndex})`]
-                                );
-
-                                const uRes = await client.query('SELECT telegram_id FROM users WHERE id = $1', [win.userId]);
-                                if (uRes.rows.length > 0) {
-                                    sendTelegramNotification(
-                                        uRes.rows[0].telegram_id,
-                                        `🎉 <b>BINGO WINNER! እንኳን ደስ አለዎት!</b>\n\nበካርድ #${win.cardIndex} <b>${totalSplitPrize.toFixed(2)} ETB</b> አሸንፈዋል! ወደ Real Walletዎ ገቢ ሆኗል።`
+                            for (const win of winners) {
+                                if (win.userId && !win.isBot) {
+                                    realWinnerId = win.userId;
+                                    await client.query(
+                                        `UPDATE users 
+                                         SET real_balance = real_balance + $1,
+                                             balance = real_balance + $1,
+                                             total_won = total_won + $1 
+                                         WHERE id = $2`,
+                                        [totalSplitPrize, win.userId]
                                     );
+
+                                    await client.query(
+                                        `INSERT INTO transactions (user_id, type, payment_method, amount, sms_text, status) 
+                                         VALUES ($1, 'BINGO_WIN', 'INTERNAL', $2, $3, 'APPROVED')`,
+                                        [win.userId, totalSplitPrize, `R#${gameState.roundNumber} C#${win.cardIndex}`]
+                                    );
+
+                                    const uRes = await client.query('SELECT telegram_id FROM users WHERE id = $1', [win.userId]);
+                                    if (uRes.rows.length > 0) {
+                                        sendTelegramNotification(
+                                            uRes.rows[0].telegram_id,
+                                            `🎉 <b>BINGO WINNER! እንኳን ደስ አለዎት!</b>\n\nበካርድ #${win.cardIndex} <b>${totalSplitPrize.toFixed(2)} ETB</b> አሸንፈዋል! ወደ Real Walletዎ ገቢ ሆኗል።`
+                                        );
+                                    }
                                 }
                             }
-                        }
 
-                        await client.query(
-                            `INSERT INTO bingo_rounds (round_number, card_price, total_cards, pool_prize, owner_rake, winner_id, winning_card_number)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-                            [
-                                gameState.roundNumber,
-                                CARD_PRICE,
-                                Object.keys(gameState.selectedCards).length,
-                                gameState.totalPrize,
-                                gameState.ownerProfit,
-                                realWinnerId,
-                                winners[0].cardIndex
-                            ]
-                        );
-                        await client.query('COMMIT');
-                    } catch (err) {
-                        await client.query('ROLLBACK');
-                        console.error("Payout error:", err);
-                    } finally {
-                        client.release();
+                            await client.query(
+                                `INSERT INTO bingo_rounds (round_number, card_price, total_cards, pool_prize, owner_rake, winner_id, winning_card_number)
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                                [
+                                    gameState.roundNumber,
+                                    CONFIG.CARD_PRICE,
+                                    Object.keys(gameState.selectedCards).length,
+                                    gameState.totalPrize,
+                                    gameState.ownerProfit,
+                                    realWinnerId,
+                                    winners[0].cardIndex
+                                ]
+                            );
+                            await client.query('COMMIT');
+                            invalidateLeaderboardCache();
+                        } catch (err) {
+                            await client.query('ROLLBACK');
+                            console.error('Payout error:', err);
+                        } finally {
+                            client.release();
+                        }
                     }
 
                     const winnerSummary = winners.map(w => `${w.userName} (#${w.cardIndex})`).join(', ');
                     bot.telegram.sendMessage(
-                        CHANNEL_ID,
+                        CONFIG.CHANNEL_ID,
                         `⚡ <b>ዙር #${gameState.roundNumber} ተጠናቋል!</b>\n\n🏆 <b>አሸናፊ፡</b> ${winnerSummary}\n💰 <b>ሽልማት፡</b> ${totalSplitPrize.toFixed(2)} ETB\n\n👉 አሁኑኑ ገብተው ይጫወቱ፡ <a href="https://t.me/dashbingobot/eth">Dash Bingo ይጫወቱ</a>`,
                         { parse_mode: 'HTML', disable_web_page_preview: true }
                     ).catch(() => {});
@@ -523,7 +599,7 @@ async function runBingoLoop() {
                         calledNumbers: gameState.calledNumbers
                     });
 
-                    setTimeout(resetGame, 3000);
+                    setTimeout(resetGame, CONFIG.RESET_DELAY_MS);
                 } else {
                     io.emit('number_called', { number: nextNum, called: gameState.calledNumbers });
                 }
@@ -532,21 +608,23 @@ async function runBingoLoop() {
     } catch (err) {
         console.error('Bingo loop error:', err.message);
     } finally {
-        setTimeout(runBingoLoop, 2400);
+        setTimeout(runBingoLoop, CONFIG.CALL_INTERVAL_MS);
     }
 }
-setTimeout(runBingoLoop, 2400);
+setTimeout(runBingoLoop, CONFIG.CALL_INTERVAL_MS);
 
-// ================= 🎱 FAST KENO IDEMPOTENT WALLET BRIDGE ================= //
+// =========================================================================
+// 8. 🎱 FAST KENO IDEMPOTENT WALLET BRIDGE
+// =========================================================================
 app.post('/api/internal/keno-balance', async (req, res) => {
     const { secret, telegramId } = req.body;
-    if (!safeCompare(String(secret || ''), KENO_SHARED_SECRET)) {
+    if (!safeCompare(String(secret || ''), CONFIG.KENO_SHARED_SECRET)) {
         return res.status(403).json({ success: false, message: 'Unauthorized Keno Bridge' });
     }
 
     try {
         const { rows } = await pool.query(
-            `SELECT id, telegram_id, real_balance FROM users WHERE telegram_id = $1`,
+            'SELECT id, telegram_id, real_balance FROM users WHERE telegram_id = $1',
             [telegramId]
         );
         if (rows.length === 0) {
@@ -560,7 +638,7 @@ app.post('/api/internal/keno-balance', async (req, res) => {
 
 app.post('/api/internal/keno-settle', async (req, res) => {
     const { secret, telegramId, betAmount, payout, roundId, picks, hits, action, externalRef } = req.body;
-    if (!safeCompare(String(secret || ''), KENO_SHARED_SECRET)) {
+    if (!safeCompare(String(secret || ''), CONFIG.KENO_SHARED_SECRET)) {
         return res.status(403).json({ success: false, message: 'Unauthorized Keno Bridge' });
     }
 
@@ -574,7 +652,7 @@ app.post('/api/internal/keno-settle', async (req, res) => {
         await client.query('BEGIN');
 
         const userRes = await client.query(
-            `SELECT id, telegram_id, real_balance, total_won FROM users WHERE telegram_id = $1 FOR UPDATE`,
+            'SELECT id, telegram_id, real_balance, total_won FROM users WHERE telegram_id = $1 FOR UPDATE',
             [telegramId]
         );
         if (userRes.rows.length === 0) {
@@ -614,16 +692,16 @@ app.post('/api/internal/keno-settle', async (req, res) => {
 
         let txType = 'KENO_BET';
         let txAmount = bet;
-        let txText = `Keno Round #${roundId || 'LIVE'} | Picks: ${JSON.stringify(picks || [])}`;
+        let txText = `KR#${roundId || 'L'} ${JSON.stringify(picks || [])}`;
 
         if (opAction === 'CREDIT_PAYOUT') {
             txType = 'KENO_WIN';
             txAmount = win;
-            txText = `Keno Win Round #${roundId || 'LIVE'} | Hits: ${hits ?? '-'} | Payout: ${win}`;
+            txText = `KW#${roundId || 'L'} H:${hits ?? '-'} P:${win}`;
         } else if (opAction === 'REFUND_STAKE') {
             txType = 'KENO_REFUND';
             txAmount = win;
-            txText = `Keno Refund Round #${roundId || 'LIVE'} | Amount: ${win}`;
+            txText = `KRF#${roundId || 'L'} A:${win}`;
         }
 
         await client.query(
@@ -633,6 +711,7 @@ app.post('/api/internal/keno-settle', async (req, res) => {
         );
 
         await client.query('COMMIT');
+        if (winIncrement > 0) invalidateLeaderboardCache();
         res.json({
             success: true,
             newBalance: parseFloat(newBalance.toFixed(2)),
@@ -647,7 +726,9 @@ app.post('/api/internal/keno-settle', async (req, res) => {
     }
 });
 
-// ================= USER & PROFILE REST APIS ================= //
+// =========================================================================
+// 9. USER & PROFILE REST APIS
+// =========================================================================
 app.post('/api/user/sync', resolveTelegramUser, async (req, res) => {
     const telegramId = req.verifiedTelegramId || req.body.telegramId;
     const { firstName, username, ref } = req.body;
@@ -679,7 +760,10 @@ app.get('/api/user/:telegramId', resolveTelegramUser, async (req, res) => {
     const targetId = req.verifiedTelegramId || req.params.telegramId;
     try {
         const { rows } = await pool.query(
-            `SELECT *, real_balance as balance, 0.00 as bonus_balance FROM users WHERE telegram_id = $1`,
+            `SELECT id, telegram_id, first_name, username, real_balance,
+                    real_balance AS balance, 0.00 AS bonus_balance,
+                    total_deposited, total_withdrawn, total_won, cards_bought_this_week, created_at
+             FROM users WHERE telegram_id = $1`,
             [targetId]
         );
         if (rows.length === 0) return res.status(404).json({ error: 'User not found' });
@@ -693,7 +777,13 @@ app.post('/api/user/claim-welcome', (req, res) => {
     res.status(400).json({ error: 'ቦነስ ለጊዜው ተዘግቷል!' });
 });
 
-// ================= ⚡ VERIFI V5 AUTOMATED DEPOSIT (FT + V2 + TELEBIRR) ================= //
+app.post('/api/promocode/redeem', (req, res) => {
+    res.status(400).json({ error: 'የፕሮሞ ኮድ አገልግሎት ለጊዜው ተዘግቷል!' });
+});
+
+// =========================================================================
+// 10. ⚡ VERIFI V5 AUTOMATED DEPOSIT (TELEBIRR + CBE FT + CBE V2)
+// =========================================================================
 async function handleAutomatedVerification(req, res, defaultMethod = 'TELEBIRR') {
     const telegramId = req.verifiedTelegramId || req.body.telegramId;
     const { rawInput, typedAmount, paymentMethod } = req.body;
@@ -723,8 +813,8 @@ async function handleAutomatedVerification(req, res, defaultMethod = 'TELEBIRR')
         });
     }
 
-    if (!finalAmount || !Number.isFinite(finalAmount) || finalAmount < MINIMUM_DEPOSIT) {
-        return res.status(400).json({ error: `ዝቅተኛው የዴፖዚት መጠን ${MINIMUM_DEPOSIT} ETB ነው!` });
+    if (!finalAmount || !Number.isFinite(finalAmount) || finalAmount < CONFIG.MINIMUM_DEPOSIT) {
+        return res.status(400).json({ error: `ዝቅተኛው የዴፖዚት መጠን ${CONFIG.MINIMUM_DEPOSIT} ETB ነው!` });
     }
 
     try {
@@ -737,7 +827,7 @@ async function handleAutomatedVerification(req, res, defaultMethod = 'TELEBIRR')
         return res.status(500).json({ error: e.message });
     }
 
-    const verifyUrl = `${TELEBIRR_API_URL}?token=${encodeURIComponent(TELEBIRR_SECRET_TOKEN)}&ref=${encodeURIComponent(ref)}&amount=${encodeURIComponent(finalAmount)}&method=${encodeURIComponent(selectedMethod.toLowerCase())}`;
+    const verifyUrl = `${CONFIG.VERIFY_API_URL}?token=${encodeURIComponent(CONFIG.VERIFY_SECRET_TOKEN)}&ref=${encodeURIComponent(ref)}&amount=${encodeURIComponent(finalAmount)}&method=${encodeURIComponent(selectedMethod.toLowerCase())}`;
     let gatewayResponse;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -768,7 +858,7 @@ async function handleAutomatedVerification(req, res, defaultMethod = 'TELEBIRR')
     }
 
     const verifiedAmount = parseFloat(gatewayResponse.amount || finalAmount);
-    if (!Number.isFinite(verifiedAmount) || verifiedAmount < MINIMUM_DEPOSIT) {
+    if (!Number.isFinite(verifiedAmount) || verifiedAmount < CONFIG.MINIMUM_DEPOSIT) {
         return res.status(400).json({ error: 'የተረጋገጠው የገንዘብ መጠን ልክ አይደለም።' });
     }
 
@@ -837,17 +927,19 @@ async function handleAutomatedVerification(req, res, defaultMethod = 'TELEBIRR')
 app.post('/api/deposit/verify', resolveTelegramUser, (req, res) => handleAutomatedVerification(req, res));
 app.post('/api/deposit/telebirr-verify', resolveTelegramUser, (req, res) => handleAutomatedVerification(req, res, 'TELEBIRR'));
 
-// ================= WITHDRAWAL API ================= //
+// =========================================================================
+// 11. WITHDRAWAL API
+// =========================================================================
 app.post('/api/withdraw', resolveTelegramUser, async (req, res) => {
     const telegramId = req.verifiedTelegramId || req.body.telegramId;
     const { amount, accountNumber, accountName, paymentMethod = 'TELEBIRR' } = req.body;
     const withdrawAmount = Math.round(parseFloat(amount) * 100) / 100;
 
-    if (!Number.isFinite(withdrawAmount) || withdrawAmount < 100) {
-        return res.status(400).json({ error: 'አነስተኛው የማውጣት መጠን 100 ETB ነው!' });
+    if (!Number.isFinite(withdrawAmount) || withdrawAmount < CONFIG.MIN_WITHDRAW) {
+        return res.status(400).json({ error: `አነስተኛው የማውጣት መጠን ${CONFIG.MIN_WITHDRAW} ETB ነው!` });
     }
-    if (withdrawAmount > 5000) {
-        return res.status(400).json({ error: 'በአንድ ጊዜ የሚፈቀደው ከፍተኛው የማውጣት መጠን 5,000 ETB ነው!' });
+    if (withdrawAmount > CONFIG.MAX_WITHDRAW) {
+        return res.status(400).json({ error: `በአንድ ጊዜ የሚፈቀደው ከፍተኛው የማውጣት መጠን ${CONFIG.MAX_WITHDRAW} ETB ነው!` });
     }
     if (!accountNumber || !accountName) {
         return res.status(400).json({ error: 'እባክዎ የሂሳብ ቁጥር እና ሙሉ ስም በትክክል ያስገቡ!' });
@@ -863,10 +955,10 @@ app.post('/api/withdraw', resolveTelegramUser, async (req, res) => {
         }
 
         const user = userRes.rows[0];
-        if (parseFloat(user.total_deposited || 0) < MINIMUM_DEPOSIT) {
+        if (parseFloat(user.total_deposited || 0) < CONFIG.MINIMUM_DEPOSIT) {
             await client.query('ROLLBACK');
             return res.status(400).json({
-                error: `ገንዘብ ለማውጣት ቢያንስ 1 ጊዜ ${MINIMUM_DEPOSIT} ETB ተቀማጭ (Deposit) ማድረግ ግዴታ ነው!`
+                error: `ገንዘብ ለማውጣት ቢያንስ 1 ጊዜ ${CONFIG.MINIMUM_DEPOSIT} ETB ተቀማጭ (Deposit) ማድረግ ግዴታ ነው!`
             });
         }
 
@@ -885,17 +977,17 @@ app.post('/api/withdraw', resolveTelegramUser, async (req, res) => {
              AND status IN ('PENDING', 'APPROVED')`,
             [user.id]
         );
-        if (recentWithRes.rows.length >= 2) {
+        if (recentWithRes.rows.length >= CONFIG.DAILY_WITHDRAW_LIMIT) {
             await client.query('ROLLBACK');
-            return res.status(400).json({ error: 'በ 24 ሰዓት ውስጥ ቢበዛ 2 ጊዜ ብቻ ማውጣት ይቻላል! እባክዎ ነገ ይሞክሩ።' });
+            return res.status(400).json({ error: `በ 24 ሰዓት ውስጥ ቢበዛ ${CONFIG.DAILY_WITHDRAW_LIMIT} ጊዜ ብቻ ማውጣት ይቻላል! እባክዎ ነገ ይሞክሩ።` });
         }
 
-        const fee = Math.round(withdrawAmount * 0.05 * 100) / 100;
+        const fee = Math.round(withdrawAmount * CONFIG.WITHDRAW_FEE_RATE * 100) / 100;
         const netPayout = Math.round((withdrawAmount - fee) * 100) / 100;
         const newReal = Math.round((currentReal - withdrawAmount) * 100) / 100;
 
         await client.query(
-            `UPDATE users SET real_balance = $1, balance = $1 WHERE id = $2`,
+            'UPDATE users SET real_balance = $1, balance = $1 WHERE id = $2',
             [newReal, user.id]
         );
 
@@ -924,17 +1016,31 @@ app.post('/api/withdraw', resolveTelegramUser, async (req, res) => {
     }
 });
 
-app.post('/api/promocode/redeem', (req, res) => {
-    res.status(400).json({ error: 'የፕሮሞ ኮድ አገልግሎት ለጊዜው ተዘግቷል!' });
-});
+// =========================================================================
+// 12. CACHED LEADERBOARDS & USER HISTORY (LOW DB READ LOAD)
+// =========================================================================
+const memCache = {
+    weeklyTop: { data: null, exp: 0 },
+    leaderboard: { data: null, exp: 0 }
+};
+
+function invalidateLeaderboardCache() {
+    memCache.weeklyTop.exp = 0;
+    memCache.leaderboard.exp = 0;
+}
 
 app.get('/api/weekly-top', async (req, res) => {
+    const now = Date.now();
+    if (memCache.weeklyTop.data && now < memCache.weeklyTop.exp) {
+        return res.json(memCache.weeklyTop.data);
+    }
     try {
         const { rows } = await pool.query(
             `SELECT first_name, username, cards_bought_this_week 
              FROM users WHERE cards_bought_this_week > 0 
              ORDER BY cards_bought_this_week DESC LIMIT 10`
         );
+        memCache.weeklyTop = { data: rows, exp: now + CONFIG.CACHE_TTL_MS };
         res.json(rows);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -942,8 +1048,15 @@ app.get('/api/weekly-top', async (req, res) => {
 });
 
 app.get('/api/leaderboard', async (req, res) => {
+    const now = Date.now();
+    if (memCache.leaderboard.data && now < memCache.leaderboard.exp) {
+        return res.json(memCache.leaderboard.data);
+    }
     try {
-        const { rows } = await pool.query('SELECT first_name, username, total_won FROM users ORDER BY total_won DESC LIMIT 10');
+        const { rows } = await pool.query(
+            'SELECT first_name, username, total_won FROM users WHERE total_won > 0 ORDER BY total_won DESC LIMIT 10'
+        );
+        memCache.leaderboard = { data: rows, exp: now + CONFIG.CACHE_TTL_MS };
         res.json(rows);
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -954,9 +1067,11 @@ app.get('/api/history/:telegramId', resolveTelegramUser, async (req, res) => {
     const targetId = req.verifiedTelegramId || req.params.telegramId;
     try {
         const { rows } = await pool.query(
-            `SELECT t.* FROM transactions t 
+            `SELECT t.id, t.type, t.payment_method, t.amount, t.gross_amount, t.fee_amount,
+                    t.trx_ref, t.account_number, t.status, t.created_at
+             FROM transactions t 
              JOIN users u ON u.id = t.user_id 
-             WHERE u.telegram_id = $1 ORDER BY t.created_at DESC LIMIT 50`,
+             WHERE u.telegram_id = $1 ORDER BY t.created_at DESC LIMIT 40`,
             [targetId]
         );
         res.json(rows);
@@ -965,12 +1080,84 @@ app.get('/api/history/:telegramId', resolveTelegramUser, async (req, res) => {
     }
 });
 
-// ================= 📊 AUDIT & ADMIN APIS ================= //
+// =========================================================================
+// 13. ADMIN APIS (AUDIT, TRANSACTIONS, CONFIG, BINGO CONTROL, DB CLEANUP)
+// =========================================================================
+app.get('/api/admin/config', checkAdminAuth, (req, res) => {
+    res.json({
+        CARD_PRICE: CONFIG.CARD_PRICE,
+        HOUSE_COMMISSION: CONFIG.HOUSE_COMMISSION,
+        SELECTION_SECONDS: CONFIG.SELECTION_SECONDS,
+        CALL_INTERVAL_MS: CONFIG.CALL_INTERVAL_MS,
+        RESET_DELAY_MS: CONFIG.RESET_DELAY_MS,
+        ENABLE_DEMO_BOTS: CONFIG.ENABLE_DEMO_BOTS,
+        BOT_MAX_CARDS_PER_ROUND: CONFIG.BOT_MAX_CARDS_PER_ROUND,
+        BOT_BATCH_MIN: CONFIG.BOT_BATCH_MIN,
+        BOT_BATCH_MAX: CONFIG.BOT_BATCH_MAX,
+        BOT_CARD_MAX_INDEX: CONFIG.BOT_CARD_MAX_INDEX,
+        TEST_LUCKY_MODE: CONFIG.TEST_LUCKY_MODE,
+        LUCKY_WIN_CHANCE: CONFIG.LUCKY_WIN_CHANCE,
+        MINIMUM_DEPOSIT: CONFIG.MINIMUM_DEPOSIT,
+        MIN_WITHDRAW: CONFIG.MIN_WITHDRAW,
+        MAX_WITHDRAW: CONFIG.MAX_WITHDRAW,
+        LOG_RETENTION_DAYS: CONFIG.LOG_RETENTION_DAYS,
+        ROUND_RETENTION_DAYS: CONFIG.ROUND_RETENTION_DAYS
+    });
+});
+
+app.post('/api/admin/config', checkAdminAuth, (req, res) => {
+    const allowedNumeric = [
+        'CARD_PRICE', 'HOUSE_COMMISSION', 'SELECTION_SECONDS', 'CALL_INTERVAL_MS',
+        'RESET_DELAY_MS', 'BOT_MAX_CARDS_PER_ROUND', 'BOT_BATCH_MIN', 'BOT_BATCH_MAX',
+        'BOT_CARD_MAX_INDEX', 'LUCKY_WIN_CHANCE', 'MINIMUM_DEPOSIT', 'MIN_WITHDRAW',
+        'MAX_WITHDRAW', 'LOG_RETENTION_DAYS', 'ROUND_RETENTION_DAYS'
+    ];
+    const allowedBool = ['ENABLE_DEMO_BOTS', 'TEST_LUCKY_MODE'];
+
+    for (const k of allowedNumeric) {
+        if (req.body[k] !== undefined && Number.isFinite(Number(req.body[k]))) {
+            CONFIG[k] = Number(req.body[k]);
+        }
+    }
+    for (const k of allowedBool) {
+        if (req.body[k] !== undefined) {
+            CONFIG[k] = Boolean(req.body[k]);
+        }
+    }
+
+    res.json({ success: true, message: 'Server configuration updated live!', config: CONFIG });
+});
+
+app.get('/api/admin/bingo/state', checkAdminAuth, (req, res) => {
+    const cards = Object.entries(gameState.selectedCards);
+    const botCount = cards.filter(([, c]) => c.isBot).length;
+    res.json({
+        roundNumber: gameState.roundNumber,
+        status: gameState.status,
+        countdown: gameState.countdown,
+        totalCards: cards.length,
+        botCards: botCount,
+        realCards: cards.length - botCount,
+        totalPrize: gameState.totalPrize,
+        calledCount: gameState.calledNumbers.length
+    });
+});
+
+app.post('/api/admin/bingo/reset', checkAdminAuth, (req, res) => {
+    resetGame();
+    res.json({ success: true, roundNumber: gameState.roundNumber });
+});
+
+app.post('/api/admin/db/cleanup', checkAdminAuth, async (req, res) => {
+    const result = await cleanupOldLogs(true);
+    res.json({ success: true, ...result });
+});
+
 app.get('/api/admin/audit', checkAdminAuth, async (req, res) => {
     const timeframe = req.query.timeframe || 'all';
-    let timeFilterTx = "";
-    let timeFilterUsers = "";
-    let timeFilterRounds = "";
+    let timeFilterTx = '';
+    let timeFilterUsers = '';
+    let timeFilterRounds = '';
 
     const intervals = {
         '30m': '30 minutes', '1h': '1 hour', '12h': '12 hours',
@@ -993,7 +1180,7 @@ app.get('/api/admin/audit', checkAdminAuth, async (req, res) => {
                 COALESCE(SUM(CASE WHEN type = 'DEPOSIT' AND status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_deposits_count,
                 COALESCE(SUM(CASE WHEN type = 'WITHDRAW' AND status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_withdrawals_count
             FROM transactions
-            WHERE 1=1 ${timeFilterTx};
+            WHERE type IN ('DEPOSIT', 'WITHDRAW') ${timeFilterTx};
         `;
         const { rows } = await pool.query(auditQuery);
         const data = rows[0];
@@ -1059,7 +1246,7 @@ app.get('/api/admin/transactions', checkAdminAuth, async (req, res) => {
             LEFT JOIN users u ON u.id = t.user_id 
             WHERE ${conditions.join(' AND ')}
             ORDER BY t.created_at DESC 
-            LIMIT 300
+            LIMIT 250
         `;
         const { rows } = await pool.query(query);
         res.json(rows);
@@ -1068,7 +1255,6 @@ app.get('/api/admin/transactions', checkAdminAuth, async (req, res) => {
     }
 });
 
-// Broadcast Audience Counts & User Picker API for admin.html
 app.get('/api/admin/broadcast/audience-counts', checkAdminAuth, async (req, res) => {
     try {
         const { rows } = await pool.query(`
@@ -1118,7 +1304,7 @@ app.post('/api/admin/approve', checkAdminAuth, async (req, res) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const txRes = await client.query(`SELECT t.*, u.telegram_id FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.id = $1 FOR UPDATE`, [txId]);
+        const txRes = await client.query('SELECT t.*, u.telegram_id FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.id = $1 FOR UPDATE', [txId]);
         if (txRes.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'ግብይቱ አልተገኘም' });
@@ -1140,7 +1326,7 @@ app.post('/api/admin/approve', checkAdminAuth, async (req, res) => {
             );
         } else if (tx.type === 'WITHDRAW') {
             await client.query(
-                `UPDATE users SET total_withdrawn = total_withdrawn + $1 WHERE id = $2`,
+                'UPDATE users SET total_withdrawn = total_withdrawn + $1 WHERE id = $2',
                 [tx.amount, tx.user_id]
             );
         }
@@ -1151,7 +1337,7 @@ app.post('/api/admin/approve', checkAdminAuth, async (req, res) => {
         if (tx.type === 'DEPOSIT') {
             sendTelegramNotification(
                 tx.telegram_id,
-                `✅ <b>የዴፖዚትዎ ጸድቋል!</b>\n\nየ <b>${parseFloat(tx.amount).toFixed(2)} ETB</b> ክፍያዎ ተረጋግጦ ወደ Real Walletዎ ገቢ ሆኗል። አሁኑኑ ገብተው ይጫወቱ!`
+                `✅ <b>ዴፖዚትዎ ጸድቋል!</b>\n\nየ <b>${parseFloat(tx.amount).toFixed(2)} ETB</b> ክፍያዎ ተረጋግጦ ወደ Real Walletዎ ገቢ ሆኗል። አሁኑኑ ገብተው ይጫወቱ!`
             );
         } else {
             sendTelegramNotification(
@@ -1174,7 +1360,7 @@ app.post('/api/admin/reject', checkAdminAuth, async (req, res) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const txRes = await client.query(`SELECT t.*, u.telegram_id FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.id = $1 FOR UPDATE`, [txId]);
+        const txRes = await client.query('SELECT t.*, u.telegram_id FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.id = $1 FOR UPDATE', [txId]);
         if (txRes.rows.length === 0) {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'ግብይቱ አልተገኘም' });
@@ -1213,7 +1399,9 @@ app.post('/api/admin/reject', checkAdminAuth, async (req, res) => {
     }
 });
 
-// ================= 📢 HIGH-SPEED TARGETED BROADCAST ENGINE ================= //
+// =========================================================================
+// 14. 📢 HIGH-SPEED TARGETED BROADCAST ENGINE + SOCKET HANDLERS
+// =========================================================================
 const broadcastEngine = {
     isRunning: false,
     isPaused: false,
@@ -1243,10 +1431,7 @@ function parseCustomTelegramIds(rawIds) {
     }
     if (typeof rawIds === 'string') {
         return [...new Set(
-            rawIds
-                .split(/[\s,;]+/)
-                .map(v => Number(v.trim()))
-                .filter(n => Number.isFinite(n) && n > 0)
+            rawIds.split(/[\s,;]+/).map(v => Number(v.trim())).filter(n => Number.isFinite(n) && n > 0)
         )];
     }
     return [];
@@ -1293,7 +1478,7 @@ io.on('connection', (socket) => {
     });
 
     socket.on('get_broadcast_counts', async ({ adminKey } = {}) => {
-        if (!safeCompare(String(adminKey || ''), ADMIN_SECRET)) return;
+        if (!safeCompare(String(adminKey || ''), CONFIG.ADMIN_SECRET)) return;
         try {
             const { rows } = await pool.query(`
                 SELECT
@@ -1327,7 +1512,7 @@ io.on('connection', (socket) => {
             speedMode = 'FAST'
         } = data || {};
 
-        if (!safeCompare(String(adminKey || ''), ADMIN_SECRET)) {
+        if (!safeCompare(String(adminKey || ''), CONFIG.ADMIN_SECRET)) {
             socket.emit('broadcast_error', 'የተሳሳተ Admin Key!');
             return;
         }
@@ -1467,7 +1652,7 @@ io.on('connection', (socket) => {
                 return;
             }
             verifiedId = checked;
-        } else if (REQUIRE_TG_AUTH) {
+        } else if (CONFIG.REQUIRE_TG_AUTH) {
             socket.emit('error_msg', 'Telegram authentication required!');
             return;
         }
@@ -1490,7 +1675,7 @@ io.on('connection', (socket) => {
         try {
             await client.query('BEGIN');
             const userRes = await client.query(
-                `SELECT id, first_name, real_balance FROM users WHERE telegram_id = $1 FOR UPDATE`,
+                'SELECT id, first_name, real_balance FROM users WHERE telegram_id = $1 FOR UPDATE',
                 [verifiedId]
             );
             if (userRes.rows.length === 0) {
@@ -1500,9 +1685,9 @@ io.on('connection', (socket) => {
             const user = userRes.rows[0];
             const currentReal = parseFloat(user.real_balance || 0);
 
-            if (currentReal < CARD_PRICE) {
+            if (currentReal < CONFIG.CARD_PRICE) {
                 await client.query('ROLLBACK');
-                socket.emit('error_msg', `ሒሳብዎ በቂ አይደለም! ካርድ ለመቁረጥ ቢያንስ ${CARD_PRICE} ETB ያስፈልጋል።`);
+                socket.emit('error_msg', `ሒሳብዎ በቂ አይደለም! ካርድ ለመቁረጥ ቢያንስ ${CONFIG.CARD_PRICE} ETB ያስፈልጋል።`);
                 return;
             }
 
@@ -1518,13 +1703,13 @@ io.on('connection', (socket) => {
                      balance = real_balance - $1,
                      cards_bought_this_week = cards_bought_this_week + 1 
                  WHERE id = $2`,
-                [CARD_PRICE, user.id]
+                [CONFIG.CARD_PRICE, user.id]
             );
 
             await client.query(
                 `INSERT INTO transactions (user_id, type, payment_method, amount, sms_text, status) 
                  VALUES ($1, 'BINGO_CARD', 'INTERNAL', $2, $3, 'APPROVED')`,
-                [user.id, CARD_PRICE, `Round #${gameState.roundNumber} - Card #${cIndex}`]
+                [user.id, CONFIG.CARD_PRICE, `R#${gameState.roundNumber} C#${cIndex}`]
             );
 
             const generatedCard = generateBingoCard();
@@ -1538,9 +1723,9 @@ io.on('connection', (socket) => {
             await client.query('COMMIT');
 
             const cardCount = Object.keys(gameState.selectedCards).length;
-            const totalPot = cardCount * CARD_PRICE;
-            gameState.totalPrize = totalPot * (1 - HOUSE_COMMISSION);
-            gameState.ownerProfit = totalPot * HOUSE_COMMISSION;
+            const totalPot = cardCount * CONFIG.CARD_PRICE;
+            gameState.totalPrize = totalPot * (1 - CONFIG.HOUSE_COMMISSION);
+            gameState.ownerProfit = totalPot * CONFIG.HOUSE_COMMISSION;
 
             io.emit('card_taken', {
                 cardIndex: cIndex,
@@ -1552,14 +1737,44 @@ io.on('connection', (socket) => {
             socket.emit('my_card', { cardIndex: cIndex, numbers: generatedCard });
         } catch (e) {
             await client.query('ROLLBACK');
-            console.error("Card purchase error:", e);
+            console.error('Card purchase error:', e);
         } finally {
             client.release();
         }
     });
 });
 
-// ================= START SERVER ================= //
+// =========================================================================
+// 15. AUTOMATIC DB STORAGE CLEANUP (PREVENTS NEON STORAGE LIMIT LOCK)
+// =========================================================================
+async function cleanupOldLogs(manual = false) {
+    try {
+        const resTx = await pool.query(
+            `DELETE FROM transactions
+             WHERE type IN ('BINGO_CARD', 'KENO_BET', 'KENO_REFUND')
+               AND created_at < NOW() - ($1 || ' days')::interval`,
+            [String(CONFIG.LOG_RETENTION_DAYS)]
+        );
+        const resRounds = await pool.query(
+            `DELETE FROM bingo_rounds
+             WHERE created_at < NOW() - ($1 || ' days')::interval`,
+            [String(CONFIG.ROUND_RETENTION_DAYS)]
+        );
+        if (manual || resTx.rowCount > 0 || resRounds.rowCount > 0) {
+            console.log(`🧹 DB Cleanup: removed ${resTx.rowCount} old bet logs, ${resRounds.rowCount} old rounds`);
+        }
+        return { deletedBetLogs: resTx.rowCount, deletedRounds: resRounds.rowCount };
+    } catch (err) {
+        console.warn('DB Cleanup notice:', err.message);
+        return { error: err.message };
+    }
+}
+setInterval(() => cleanupOldLogs(false), 4 * 60 * 60 * 1000);
+setTimeout(() => cleanupOldLogs(false), 45 * 1000);
+
+// =========================================================================
+// 16. START SERVER
+// =========================================================================
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, async () => {
     console.log(`⚡ Dash Bingo Ultra-Server running on port ${PORT}`);
