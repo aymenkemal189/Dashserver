@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>FAST KENO</title>
+<script src="/game-bridge.js"></script>
+<script src="/demo-players.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&display=swap');
+
+/* TimerFont falls back cleanly to Orbitron / monospace */
+
+:root{
+  --bg-dark:#171d1d;--bg-surface:#191f1f;--bg-panel:#263133;--border-panel:#202a2c;
+  --accent-green:#347c55;--accent-green-bright:#69c99a;--accent-cyan:#69c99a;
+  --accent-gold:#f2df4b;--text-muted:#8b9997;--dot-red:#ff626b;--dot-blue:#8bdcff;
+}
+
+*{box-sizing:border-box;margin:0;padding:0;font-family:Roboto,"Arial Narrow",Arial,-apple-system,BlinkMacSystemFont,sans-serif;-webkit-tap-highlight-color:transparent;user-select:none}
+html,body{width:100%;min-height:100vh;background:var(--bg-dark);color:#e8eded;overflow-x:hidden}
+.keno-wrapper{width:100%;min-height:100vh;background:radial-gradient(ellipse at 50% 16%,rgba(36,76,59,.14),transparent 45%),var(--bg-dark);display:flex;flex-direction:column;padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.main-content-limiter{width:100%;max-width:100%;margin:0 auto;display:flex;flex-direction:column}
+
+/* HEADER — NO ARROW */
+header.brand-bar{display:flex;justify-content:space-between;align-items:center;min-height:48px;padding:5px 10px;gap:8px;background:linear-gradient(180deg,#080b0a,#121716);border-bottom:1px solid #1e3027;box-shadow:0 4px 14px #0005;position:sticky;top:0;z-index:50}
+.brand-group{display:flex;align-items:center}
+.brand-logo{width:clamp(76px,15vw,118px);min-width:clamp(76px,15vw,118px);height:clamp(35px,6vw,56px);display:flex;align-items:center;justify-content:flex-start;flex:none}
+.brand-logo>img{display:block;width:100%;height:100%;object-fit:contain;object-position:left center}
+.brand-logo .logo-fallback{display:none;font-size:clamp(20px,3.6vw,30px);font-weight:900;font-style:italic;line-height:.78;letter-spacing:-1.1px}
+.brand-logo .logo-fallback>span{display:block}.brand-logo .logo-fallback .keno{color:#63c98f;margin-top:3px}
+
+.header-pill{flex:1;min-width:0;max-width:530px;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(180deg,#121b16,#111714);border:1px solid #294936;border-radius:28px;padding:6px 10px;gap:8px;box-shadow:inset 0 0 0 1px #1a2d21,0 1px 3px #0005}
+.balance-val{font-size:clamp(12px,2.5vw,18px);font-weight:500;color:#e7ca68;white-space:nowrap}
+.pill-divider{height:28px;width:1px;background:#2b4836}
+.round-id{font-size:clamp(10px,2.2vw,15px);color:#edf1ef;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.verified-icon{width:clamp(17px,3vw,24px);height:clamp(17px,3vw,24px);fill:#69c99a;flex:none}
+.header-actions{display:flex;align-items:center;gap:clamp(8px,2.2vw,18px)}
+.icon-btn{background:transparent;border:none;color:#79d5a5;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:4px}
+.icon-btn svg{width:clamp(18px,4vw,25px);height:clamp(18px,4vw,25px);fill:currentColor}
+
+/* RADAR ARENA */
+.radar-arena{background:radial-gradient(ellipse at 50% 58%,rgba(19,88,70,.52) 0%,rgba(17,43,38,.36) 30%,rgba(17,29,29,.94) 70%,#171d1d 100%);min-height:clamp(170px,35vw,285px);padding:26px 10px 12px;position:relative;border:0;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;width:100%;isolation:isolate}
+.radar-rings-box{position:absolute;inset:-24%;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden}
+.sonar-ring{position:absolute;border-radius:50%;border:0;background:repeating-conic-gradient(from 0deg,rgba(100,204,151,.11) 0deg 5deg,transparent 5deg 29deg);-webkit-mask:radial-gradient(circle,transparent 0 47%,#000 48% 49%,transparent 50% 59%,#000 60% 61%,transparent 62% 70%,#000 71% 72%,transparent 73%);mask:radial-gradient(circle,transparent 0 47%,#000 48% 49%,transparent 50% 59%,#000 60% 61%,transparent 62% 70%,#000 71% 72%,transparent 73%);opacity:.48}
+.r1{width:clamp(130px,34vw,240px);height:clamp(130px,34vw,240px)}
+.r2{width:clamp(220px,57vw,390px);height:clamp(220px,57vw,390px)}
+.r3{width:clamp(310px,80vw,550px);height:clamp(310px,80vw,550px)}
+.radar-arena:not(.drawing) .r1{animation:radarSpin 32s linear infinite}
+.radar-arena:not(.drawing) .r2{animation:radarSpinRev 43s linear infinite}
+.radar-arena:not(.drawing) .r3{animation:radarSpin 55s linear infinite}
+.radar-arena.drawing .r1{animation:radarSpin 8s linear infinite}
+.radar-arena.drawing .r2{animation:radarSpinRev 13s linear infinite}
+.radar-arena.drawing .r3{animation:radarSpin 19s linear infinite}
+@keyframes radarSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes radarSpinRev{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}
+
+.radar-top-row{width:100%;display:flex;justify-content:space-between;align-items:center;position:absolute;top:8px;padding:0 10px;z-index:6;color:#a8b8b1}
+.radar-arena.drawing{padding:14px 10px 10px}
+.radar-arena.drawing .radar-top-row{justify-content:flex-end;top:6px}
+.radar-arena.drawing .radar-top-row .rule-q-btn{display:none}
+.radar-timer{
+  font-family:'TimerFont',monospace!important;
+  font-size:clamp(16px,3.5vw,23px)!important;
+  font-weight:700!important;
+  letter-spacing:.04em!important;
+  color:#fff!important;
+  font-variant-numeric:tabular-nums;
+  text-shadow:none!important;
+  line-height:1.25;
+}
+.radar-timer .timer-slash{color:#43f3a4!important;padding:0 .08em}
+
+/* SELECTION VIEW & SWIPE SLIDE */
+.selection-view{
+  position:relative;
+  isolation:isolate;
+  min-height:clamp(154px,35vw,280px);
+  width:100%;
+  margin:clamp(9px,1.8vw,14px) 0 clamp(8px,1.5vw,12px);
+  padding:clamp(16px,3.2vw,26px) clamp(12px,2.8vw,22px);
+  border-radius:9px;
+  background:#263133;
+  border:1px solid #222e2e;
+  overflow:hidden;
+  display:flex;
+  align-items:center;
+}
+.selection-view:before{content:"";position:absolute;inset:-25%;z-index:-1;pointer-events:none;opacity:.42;background:repeating-conic-gradient(from 10deg at 38% 52%,transparent 0deg 24deg,rgba(85,171,127,.095) 24deg 26deg,transparent 26deg 42deg);-webkit-mask:radial-gradient(ellipse at 38% 52%,transparent 0 20%,#000 21% 22%,transparent 23% 37%,#000 38% 39%,transparent 40% 53%,#000 54% 55%,transparent 56%);mask:radial-gradient(ellipse at 38% 52%,transparent 0 20%,#000 21% 22%,transparent 23% 37%,#000 38% 39%,transparent 40% 53%,#000 54% 55%,transparent 56%)}
+
+.banner-slide-wrap{width:100%;position:relative;overflow:hidden;min-height:120px;display:flex;align-items:center}
+.slide-panel{width:100%;transition:transform .32s cubic-bezier(.2,.8,.3,1), opacity .32s ease}
+.slide-panel.default-panel{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;text-align:left;gap:clamp(10px,2.4vw,22px)}
+.slide-panel.default-panel.slide-out{transform:translateX(-105%);opacity:0;pointer-events:none;position:absolute}
+.slide-panel.win-panel{display:none;opacity:0;transform:translateX(105%)}
+.slide-panel.win-panel.slide-in{display:block;opacity:1;transform:translateX(0)}
+
+.choose-illustration{order:0;flex:0 0 clamp(88px,22vw,112px);width:clamp(88px,22vw,112px);height:clamp(88px,22vw,112px);object-fit:contain;filter:drop-shadow(0 3px 4px rgba(0,0,0,.32))}
+.choose-copy{order:1;flex:1 1 auto;min-width:0;text-align:left}
+.choose-title{font-size:clamp(20px,4.5vw,34px);line-height:1.16;letter-spacing:-.025em;font-weight:800;color:#f0f3f2}
+.choose-sub{font-size:clamp(15px,3.25vw,25px);line-height:1.22;color:#69c99a;font-weight:800;margin-top:6px}
+
+/* POSSIBLE WIN VIEW */
+.win-top-line{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.possible-win-header{font-size:clamp(16px,3.4vw,24px);color:#e2e9e5;font-weight:700}
+.possible-win-header span{color:#63c78f;font-weight:900}
+.rule-q-btn{width:22px;height:22px;border-radius:50%;background:#1d2729;border:1px solid #334347;color:#8ba09c;font-size:12px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.odds-row{display:block;margin-bottom:clamp(9px,2vw,16px);font-size:clamp(11px,2.2vw,15px);color:#aab7b3}
+.odds-row>div{display:flex;align-items:center;gap:8px;line-height:1.6}
+.odds-row .hl{color:#fff;font-weight:700;min-width:28px;text-align:center}
+.selected-rack{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(3px,.8vw,7px);width:100%}
+.rack-slot{width:100%;height:clamp(32px,7.5vw,54px);border:0;border-radius:4px;background:#1d2729;font-size:clamp(12px,2.8vw,20px);font-weight:800;color:#e5e9e9;display:flex;align-items:center;justify-content:center}
+.rack-slot.filled{background:#1e2a2a;color:#fff}
+
+/* DRAW VIEW — EXACTLY 2 ROWS (NO DUPLICATE) */
+.draw-view{display:none;width:100%;flex-direction:column;align-items:center;z-index:2;padding:4px 0 6px}
+.big-3d-ball{
+  position:relative;
+  width:clamp(78px,17vw,112px);
+  height:clamp(78px,17vw,112px);
+  border-radius:50%;
+  border:2.5px solid #96b7c9;
+  background:radial-gradient(circle at 32% 22%,#597992 0%,#1f3e57 28%,#0a2338 66%,#030d18 100%);
+  box-shadow:inset 0 4px 8px rgba(255,255,255,.58),inset 0 -9px 14px rgba(0,0,0,.85),0 0 22px rgba(72,198,224,.38),0 6px 18px rgba(0,0,0,.78);
+  font-size:clamp(34px,7.8vw,52px);
+  font-weight:900;
+  color:#ffffff;
+  text-shadow:0 2px 5px rgba(0,0,0,.75);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  margin-bottom:8px;
+}
+.big-3d-ball::after{
+  content:'';
+  position:absolute;
+  top:9%;
+  left:20%;
+  width:38%;
+  height:18%;
+  border-radius:50%;
+  background:radial-gradient(ellipse at center,rgba(255,255,255,.65),rgba(255,255,255,0));
+  transform:rotate(-20deg);
+  pointer-events:none;
+}
+.draw-result{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0}
+.draw-result-title{font-size:clamp(22px,5vw,34px);font-weight:900;letter-spacing:1px;text-transform:uppercase}
+.draw-result-title.win{color:#fff}
+.draw-result-title.try-again{color:#d1dbd8;margin-bottom:12px}
+.draw-result-amt{font-size:clamp(44px,10vw,72px);font-weight:900;color:#63c98f;line-height:1;margin:4px 0 8px;text-shadow:0 0 20px rgba(99,201,143,0.5)}
+
+/* Tray always holds the 20 balls in 2 rows of 10 */
+.drawn-tray{width:100%;max-width:760px;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(4px,1vw,8px);padding:0 5px}
+.mini-ball{
+  position:relative;
+  width:100%;
+  aspect-ratio:1;
+  border:1.5px solid #86a7ba;
+  border-radius:50%;
+  background:radial-gradient(circle at 32% 20%,#5c7c96 0%,#1f3e57 30%,#0b2439 66%,#030d18 100%);
+  font-size:clamp(12px,3vw,21px);
+  font-weight:900;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  box-shadow:inset 0 2px 4px rgba(255,255,255,.55),inset 0 -4px 7px rgba(0,0,0,.85),0 0 10px rgba(72,198,224,.32),0 2px 6px rgba(0,0,0,.7);
+  color:#ffffff;
+  text-shadow:0 1px 2px rgba(0,0,0,.7);
+  animation:popIn .26s ease;
+}
+.mini-ball::after{
+  content:'';
+  position:absolute;
+  top:10%;
+  left:20%;
+  width:38%;
+  height:18%;
+  border-radius:50%;
+  background:radial-gradient(ellipse at center,rgba(255,255,255,.52),rgba(255,255,255,0));
+  transform:rotate(-20deg);
+  pointer-events:none;
+}
+.mini-ball.hit{
+  background:radial-gradient(circle at 34% 24%,#8af5be 0%,#189b68 46%,#063c2b 88%)!important;
+  border-color:#74e9ac!important;
+  box-shadow:inset 0 2px 5px rgba(255,255,255,.65),0 0 14px rgba(80,217,147,.68)!important;
+  color:#eafff4!important;
+}
+.flying-keno-ball{
+  position:fixed;
+  z-index:600;
+  border-radius:50%;
+  border:2px solid #96b7c9;
+  background:radial-gradient(circle at 32% 22%,#5c7c96 0%,#1f3e57 30%,#0b2439 66%,#030d18 100%);
+  box-shadow:inset 0 3px 6px rgba(255,255,255,.58),0 0 16px rgba(72,198,224,.45);
+  color:#fff;
+  font-weight:900;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  pointer-events:none;
+  will-change:transform,width,height,opacity;
+  transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .2s ease;
+}
+
+/* GRID & CONTROLS */
+.grid-section{padding:clamp(7px,1.4vw,11px) 10px;width:100%}
+.keno-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:clamp(3px,.55vw,5px);width:100%}
+.grid-cell{
+  height:clamp(37px,10.8vw,64px);
+  border-radius:5px;
+  border:1px solid #202a2e;
+  background:linear-gradient(180deg,#303a40 0%,#252e33 100%);
+  color:#aeb5ba;
+  font-size:clamp(14px,3.55vw,26px);
+  font-weight:800;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  position:relative;
+  transition:background .2s,color .2s;
+}
+.grid-cell.selected{background:linear-gradient(180deg,#2b684a,#4d9870);color:#f5fff9;border-color:#3b865f}
+.cell-dot{position:absolute;width:9px;height:9px;border-radius:50%;top:3px}
+.dot-hot{right:3px;background:var(--dot-red)}.dot-cold{left:3px;background:var(--dot-blue)}
+
+.controls-wrapper{padding:0 10px;width:100%}
+.bet-stepper{display:flex;align-items:center;background:linear-gradient(180deg,#303a40,#252f34);border-radius:4px;margin-bottom:clamp(8px,1.4vw,11px);gap:clamp(3px,.7vw,6px)}
+.ctrl-step-btn{width:clamp(32px,8vw,56px);height:clamp(44px,9vw,58px);font-size:clamp(24px,5vw,35px);color:#b8c0c3;background:transparent;border:none;cursor:pointer}
+.bet-amt-val{flex:1;text-align:center;font-size:clamp(23px,4.8vw,35px);color:#f0f2f2;font-weight:800}
+.quick-chips{display:flex;gap:4px}
+.quick-chip{height:clamp(44px,9vw,58px);padding:0 clamp(8px,2vw,18px);border:0;border-radius:4px;background:linear-gradient(180deg,#2d383e,#222b30);font-size:clamp(13px,3.1vw,22px);color:#65c995;font-weight:800;cursor:pointer}
+.main-bet-btn{width:100%;height:clamp(62px,12vw,88px);border:1px solid #2d714b;border-radius:4px;background:linear-gradient(180deg,#477f60 0%,#28563e 100%);font-size:clamp(22px,4.5vw,34px);font-weight:900;color:#fff;cursor:pointer}
+.main-bet-btn:disabled{opacity:.62}
+.main-bet-btn.accepted{background:#17422b;border-color:#27a863}
+
+/* ALL 5 TABS RESTORED - Mobile Edge-to-Edge Safe */
+.tabs-bar{display:flex;gap:2px;background:transparent;margin-top:clamp(14px,3vw,24px);padding:0 6px;width:100%;max-width:100%;overflow:hidden}
+.tab-item{flex:1 1 0;min-width:0;padding:9px 2px 10px;gap:3px;font-size:clamp(9.5px,2.4vw,15px);font-weight:700;color:#70c99b;border-bottom:3px solid transparent;background:transparent;white-space:nowrap;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.tab-item .ic{width:clamp(12px,2.8vw,18px);height:clamp(12px,2.8vw,18px);flex-shrink:0;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tab-item span{overflow:hidden;text-overflow:ellipsis}
+.tab-item.active{color:#78d7a5;border-bottom-color:#78d7a5}
+.subview{display:none;padding:10px 12px;width:100%}.subview.active{display:block}
+
+/* GAME TICKETS */
+.feed-counts-line{display:flex;justify-content:space-between;font-size:clamp(12px,2.4vw,17px);color:#899995;margin-bottom:8px}
+.feed-counts-line strong{color:#62c790}
+.ticket-list{display:flex;flex-direction:column;gap:8px;width:100%}
+.ticket-row{background:#263133;border:1px solid #202a2c;border-radius:9px;padding:8px;display:flex;flex-direction:column;gap:7px}
+.ticket-row.user-ticket{border-color:#3d8d63;background:#203b2d}
+.ticket-user-line{font-size:clamp(14px,2.6vw,20px);color:#65c994;font-weight:800;display:flex;justify-content:space-between}
+.ticket-numbers-grid{display:flex;gap:4px}
+.ticket-slot{flex:1;min-width:0;height:clamp(34px,6.2vw,50px);border-radius:4px;background:#344248;color:#edf2f2;font-size:clamp(13px,2.8vw,20px);font-weight:800;display:flex;align-items:center;justify-content:center}
+.ticket-slot.empty{background:#1d2628}
+.ticket-slot.hit{background:#4eb883!important;color:#fff!important;font-weight:900}
+.ticket-bottom-bar{display:grid;grid-template-columns:1fr 1fr;background:#1d2628;border-radius:5px;overflow:hidden;font-size:clamp(13px,2.5vw,18px);font-weight:800}
+.ticket-bet-cell{padding:7px 10px;color:#edf2f2;border-right:1px solid #2b383b;text-align:left}
+.ticket-status-cell{padding:7px 10px;text-align:right;font-weight:800}
+.status-waiting{color:#f2df4b}
+.status-won{color:#69c99a;font-weight:900}
+.status-lost{color:#7f8e8c}
+.ticket-bottom-line{display:flex;justify-content:space-between;align-items:center;font-size:clamp(13px,2.6vw,19px);color:#c7cecc}
+.ticket-win-val{color:#69c99a!important;font-size:clamp(15px,3vw,22px)!important;font-weight:900!important}
+
+/* HISTORY VIEW (ምስል 1) */
+.hist-round-header{display:flex;align-items:center;justify-content:center;gap:12px;margin:12px 0 8px;width:100%}
+.hist-divider-line{flex:1;height:1px;background:#324140}
+.hist-center-info{display:flex;align-items:center;gap:8px}
+.hist-shield-icon{width:22px;height:22px;fill:#69c99a;flex:none}
+.hist-meta-text{display:flex;flex-direction:column;align-items:center}
+.hist-id-title{color:#69c99a;font-size:clamp(13px,2.6vw,17px);font-weight:800}
+.hist-time-title{color:#8b9997;font-size:clamp(11px,2.2vw,14px);font-weight:600}
+
+.atlas-fairness-box{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:26px 15px;width:100%}
+.atlas-shield{width:42px;height:42px;fill:#69c99a;margin-bottom:8px}
+.atlas-fairness-txt{font-size:16px;font-weight:900;letter-spacing:2px;color:#fff;margin-bottom:6px}
+.atlas-logo-main{font-size:24px;font-weight:900;letter-spacing:3px;color:#cbd5e1}
+.atlas-sub{font-size:11px;font-weight:700;letter-spacing:5px;color:#8397a4;margin-top:2px}
+
+/* RESULTS TAB (ምስል 2) */
+.res-table-wrap{width:100%;display:flex;flex-direction:column;gap:6px}
+.res-header-row{display:flex;justify-content:space-between;font-size:clamp(11px,2.4vw,15px);color:#8397a4;font-weight:700;padding:2px 8px}
+.res-card-row{display:flex;align-items:stretch;justify-content:space-between;background:#263133;border:1px solid #202a2c;border-radius:8px;padding:6px 8px;gap:8px}
+.res-card-left{display:flex;flex-direction:column;justify-content:center;gap:3px;min-width:clamp(74px,20vw,110px);border-right:1px solid #36413f;padding-right:6px}
+.res-id-badge{display:flex;align-items:center;gap:4px;color:#69c99a;font-weight:800;font-size:clamp(11px,2.4vw,15px)}
+.res-id-badge svg{width:clamp(14px,2.8vw,18px);height:clamp(14px,2.8vw,18px);fill:#69c99a;flex:none}
+.res-time-txt{font-size:clamp(9px,2vw,13px);color:#8b9997;font-weight:600;padding-left:18px}
+.res-wait-badge{background:#1d2729;color:#8397a4;font-size:clamp(11px,2.4vw,15px);font-weight:800;border-radius:6px;flex:1;display:flex;align-items:center;justify-content:center;letter-spacing:2px}
+.res-grid-20{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;flex:1;align-content:center}
+.res-grid-cell{background:#34434a;border:1px solid #2b373b;color:#c7cece;font-size:clamp(9px,2vw,14px);font-weight:700;display:flex;align-items:center;justify-content:center;height:clamp(22px,4.5vw,30px);border-radius:3px}
+
+/* STATISTICS VIEW */
+.stat-row{background:#263133;border:1px solid #202a2c;border-radius:8px;padding:5px 8px;margin-bottom:6px;display:flex;align-items:center;gap:10px;font-size:clamp(13px,2.7vw,21px);min-height:43px}
+.stat-num{width:36px;height:36px;display:grid;place-items:center;border-radius:5px;background:#3b484e;color:#dbe1e2;font-size:clamp(15px,3vw,24px);font-weight:800}
+.stat-bar-outer{flex:1;height:3px;background:#1e2929;overflow:hidden}
+.stat-bar-fill{height:100%;background:#63bd8d}
+.stat-count{width:28px;text-align:right;color:#e3e9e6;font-size:clamp(12px,2.4vw,18px);font-weight:700}
+
+/* LEADERS TAB */
+.table-leaders{width:100%;border-collapse:separate;border-spacing:0 7px;font-size:clamp(13px,2.7vw,21px)}
+.table-leaders th{padding:8px 6px;border:0;color:#8f9d98;font-weight:500;text-align:left}
+.table-leaders td{padding:clamp(12px,2.7vw,21px) 7px;border:0;background:#263133;color:#e3e9e6}
+.table-leaders td:first-child{border-radius:7px 0 0 7px;color:#66c995}
+.table-leaders td:last-child{border-radius:0 7px 7px 0;color:#f2df4b!important;font-weight:800}
+
+/* CLEAN TOP PILL TOAST */
+.toast-overlay{position:fixed;top:56px;left:50%;transform:translateX(-50%);width:auto;max-width:90%;z-index:1200;display:none}
+.toast-box{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.2px;box-shadow:0 6px 18px rgba(0,0,0,.55);white-space:nowrap}
+.toast-box.success{background:#14532d;border:1px solid #4ade80;color:#f0fdf4}
+.toast-box.error{background:#45181b;border:1px solid #f87171;color:#ffe5e5}
+.toast-close{display:none}
+
+.ticket-row.won-row{background:#1b3327;border-color:#2d6146}
+.ticket-bottom-split{display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.07);padding-top:6px;margin-top:2px;font-size:clamp(13px,2.6vw,18px);color:#dce4e1}
+.ticket-win-clean{color:#69c99a;font-weight:800}
+
+/* MODAL (RULES | FAIRNESS | FREE BET matching ref 160048/160052) */
+.modal-overlay{position:fixed;inset:0;background:rgba(3,7,6,.86);backdrop-filter:blur(6px);z-index:999;display:none;align-items:center;justify-content:center;padding:10px}
+.modal-container{width:100%;max-width:500px;max-height:88vh;background:#141b1b;border:1px solid #2b4437;border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+.modal-header{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-bottom:1px solid #253430}
+.modal-top-close-row{display:flex;justify-content:flex-end}
+.modal-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:100%}
+.modal-nav-btn{background:#1e2829;border:1px solid #293637;color:#c9d4d0;padding:9px 6px;border-radius:7px;font-size:11px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}
+.modal-nav-btn.active{background:linear-gradient(180deg,#2d5841,#183526);border-color:#4b996f;color:#ffffff}
+.modal-body{padding:14px;overflow:auto;font-size:12.5px;color:#d6e0dd;line-height:1.52}
+.modal-body h4{color:#fff;font-size:16px;font-weight:800;margin:14px 0 6px}
+.modal-body p{margin-bottom:8px}
+.paytable-grid-table{width:100%;border-collapse:collapse;margin:10px 0 12px;font-size:10.5px;text-align:center;background:#1a2223}
+.paytable-grid-table th,.paytable-grid-table td{border:1px solid #2a3736;padding:5px 2px}
+.paytable-grid-table th{background:#141a1b;color:#dce4e1;font-weight:800}
+.paytable-grid-table td.hit-col{background:#141a1b;color:#dce4e1;font-weight:800}
+@keyframes popIn{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}
+</style>
+</head>
+<body>
+<div class="keno-wrapper">
+  <!-- TOAST -->
+  <div class="toast-overlay" id="toast-overlay">
+    <div class="toast-box" id="toast-box">
+      <span id="toast-message"></span>
+      <button class="toast-close" onclick="hideToast()"><svg style="width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    </div>
+  </div>
+
+  <!-- HEADER (NO ARROW) -->
+  <header class="brand-bar">
+    <div class="brand-group">
+      <div class="brand-logo"><img src="https://i.postimg.cc/BvftYkXb/20261019-184611.png" alt="FAST KENO" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><span class="logo-fallback"><span>FAST</span><span class="keno">KENO</span></span></div>
+    </div>
+    <div class="header-pill">
+      <span class="balance-val"><span id="lbl-balance">0.00</span> ETB</span>
+      <div class="pill-divider"></div>
+      <span class="round-id">
+        <span>ID:</span><strong id="lbl-round-id" style="color:#fff;">893718411</strong>
+        <svg class="verified-icon" viewBox="0 0 24 24" aria-label="Verified"><path d="M12 1.4 3.2 4.7v6.1c0 5.5 3.7 9.7 8.8 11.8 5.1-2.1 8.8-6.3 8.8-11.8V4.7L12 1.4Z"/><path d="m7.2 11.9 3.1 3.1 6.7-7" fill="none" stroke="#e9fff3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" onclick="openRulesModal()" title="Menu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></button>
+      <button class="icon-btn" onclick="openSupport()" title="Chat" aria-label="Chat"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+  </header>
+
+  <div class="main-content-limiter">
+    <!-- RADAR ARENA -->
+    <section class="radar-arena" id="radar-arena">
+      <div class="radar-rings-box">
+        <div class="sonar-ring r1"></div>
+        <div class="sonar-ring r2"></div>
+        <div class="sonar-ring r3"></div>
+      </div>
+      <div class="radar-top-row">
+        <div></div>
+        <div class="radar-timer" id="stage-timer">00:54</div>
+        <div class="rule-q-btn" onclick="openRulesModal()">?</div>
+      </div>
+
+      <!-- SELECTION VIEW WITH SWIPE SLIDE PANELS -->
+      <div class="selection-view" id="selection-view">
+        <div class="banner-slide-wrap">
+          <!-- PANEL 1: CHOOSE 10 NUMBERS -->
+          <div class="slide-panel default-panel" id="default-banner">
+            <img class="choose-illustration" src="https://i.postimg.cc/8ccCfV0p/20261019-184700.png" alt="Keno balls">
+            <div class="choose-copy">
+              <div class="choose-title">Choose 10 numbers</div>
+              <div class="choose-sub">From 1 to 80</div>
+            </div>
+          </div>
+
+          <!-- PANEL 2: POSSIBLE WIN & RACK -->
+          <div class="slide-panel win-panel" id="possible-win-view">
+            <div class="win-top-line">
+              <div class="possible-win-header"><span id="lbl-stake-indicator">2</span> Possible win <span id="lbl-possible-win">100</span></div>
+              <div class="rule-q-btn" onclick="openRulesModal()">?</div>
+            </div>
+            <div class="odds-row" id="odds-row-container"></div>
+            <div class="selected-rack" id="selected-rack"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DRAW VIEW — EXACTLY 20 BALLS (NO DUPLICATE) -->
+      <div class="draw-view" id="draw-view">
+        <div class="big-3d-ball" id="current-drawn-ball">?</div>
+        <div class="draw-result" id="draw-result"></div>
+        <div class="drawn-tray" id="drawn-tray"></div>
+      </div>
+    </section>
+
+    <!-- GRID SECTION -->
+    <section class="grid-section" id="grid-container-section"><div class="keno-grid" id="keno-grid"></div></section>
+
+    <!-- CONTROLS SECTION (MIN BET = 2) -->
+    <section class="controls-wrapper" id="controls-section">
+      <div class="bet-stepper">
+        <button class="ctrl-step-btn" onclick="adjustBet(-1)">−</button>
+        <div class="bet-amt-val" id="lbl-bet-amount">2</div>
+        <button class="ctrl-step-btn" onclick="adjustBet(1)">+</button>
+        <div class="quick-chips">
+          <button class="quick-chip" onclick="multiplyBet(2)">X2</button>
+          <button class="quick-chip" onclick="setMaxBet()">MAX</button>
+          <button class="quick-chip" onclick="openRulesModal()" aria-label="Settings and paytable" title="Settings">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </div>
+      <button class="main-bet-btn" id="btn-bet" onclick="placeKenoTicket()"><span id="btn-bet-label">BET</span></button>
+    </section>
+
+    <!-- ALL 5 TABS RESTORED -->
+    <nav class="tabs-bar">
+      <div class="tab-item active" onclick="switchTab('game',this)"><svg class="ic" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg><span>GAME</span></div>
+      <div class="tab-item" onclick="switchTab('history',this)"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>HISTORY</span></div>
+      <div class="tab-item" onclick="switchTab('results',this)"><svg class="ic" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg><span>RESULTS</span></div>
+      <div class="tab-item" onclick="switchTab('statistics',this)"><svg class="ic" viewBox="0 0 24 24"><path d="M3 21V13h4v8M10 21V8h4v13M17 21V3h4v18"/><path d="m2 9 6-5 5 3 8-5"/></svg><span>STATISTICS</span></div>
+      <div class="tab-item" onclick="switchTab('leaders',this)"><svg class="ic" viewBox="0 0 24 24"><path d="M3 7h4l5 6 5-6h4l-2 12H5L3 7Z"/><path d="M7 7 5 3M17 7l2-4M12 13V3"/></svg><span>LEADERS</span></div>
+    </nav>
+
+    <!-- VIEW 1: GAME -->
+    <section class="subview active" id="view-game">
+      <div class="feed-counts-line">
+        <span>All <strong id="lbl-all-count">121</strong></span>
+        <span>My Tickets <strong id="lbl-my-tickets-count">0</strong></span>
+        <span>My Bets <strong id="lbl-my-bets-total">0</strong></span>
+      </div>
+      <div class="ticket-list" id="my-tickets-container"></div>
+      <div class="ticket-list" id="live-dynamic-tickets-container" style="margin-top:6px;"></div>
+    </section>
+
+    <!-- VIEW 2: HISTORY -->
+    <section class="subview" id="view-history">
+      <div class="ticket-list" id="history-container"></div>
+      <div class="atlas-fairness-box">
+        <svg class="atlas-shield" viewBox="0 0 24 24"><path d="M12 1.4 3.2 4.7v6.1c0 5.5 3.7 9.7 8.8 11.8 5.1-2.1 8.8-6.3 8.8-11.8V4.7L12 1.4Z"/><path d="m7.2 11.9 3.1 3.1 6.7-7" fill="none" stroke="#e9fff3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="atlas-fairness-txt">FAIRNESS</div>
+        <div class="atlas-logo-main">ATLAS-V</div>
+        <div class="atlas-sub">GAMING</div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: RESULTS -->
+    <section class="subview" id="view-results">
+      <div class="ticket-list" id="results-container"></div>
+    </section>
+
+    <!-- VIEW 4: STATISTICS -->
+    <section class="subview" id="view-statistics">
+      <div class="stats-scroll-list" id="stats-bars-container"></div>
+    </section>
+
+    <!-- VIEW 5: LEADERS (RESTORED) -->
+    <section class="subview" id="view-leaders">
+      <table class="table-leaders"><thead><tr><th>#</th><th>Player</th><th>Game</th><th>Win</th></tr></thead><tbody id="leaders-tbody"></tbody></table>
+    </section>
+  </div>
+</div>
+
+<!-- MODAL (RULES | FAIRNESS | FREE BET matching ref 160048/160052) -->
+<div class="modal-overlay" id="rules-modal">
+  <div class="modal-container">
+    <div class="modal-header">
+      <div class="modal-top-close-row">
+        <button class="icon-btn" onclick="closeRulesModal()" aria-label="Close"><svg style="width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2.4" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      </div>
+      <div class="modal-nav">
+        <button class="modal-nav-btn active" id="modal-nav-rules" onclick="switchModalTab('rules')"><span>ⓘ</span><span>RULES</span></button>
+        <button class="modal-nav-btn" id="modal-nav-fairness" onclick="switchModalTab('fairness')"><span>✓</span><span>FAIRNESS</span></button>
+        <button class="modal-nav-btn" id="modal-nav-freebet" onclick="switchModalTab('freebet')"><span>🎁</span><span>FREE BET</span></button>
+      </div>
+    </div>
+    <div class="modal-body" id="modal-content"></div>
+  </div>
+</div>
+
+<script>
+/**
+ * FAST KENO — Production Engine (Exact Sync with server.js)
+ * MIN_BET = 2, No Duplicate Balls, Clean Try Again, Restored Leaders
+ */
+const API = window.location.origin;
+let INIT_DATA = "";
+let serverBalance = 0, shownBalance = 0, ready = false;
+let serverOffsetMs = 0;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
+  INIT_DATA = window.Telegram.WebApp.initData;
+}
+
+// ---------------- 1. API Helper ----------------
+async function api(path, opts = {}) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+
+    const r = await fetch(API + path, {
+      ...opts,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-telegram-init-data': INIT_DATA,
+        ...(opts.headers || {})
+      }
+    });
+    clearTimeout(timeoutId);
+    return await r.json();
+  } catch (e) {
+    return { success: false, message: 'Connection problem' };
+  }
+}
+
+const postParent = m => { try { parent.postMessage(m, '*'); } catch (e) {} };
+
+addEventListener('message', e => {
+  if (e.source !== parent) return;
+  const d = e.data || {};
+  if (d.type === 'INIT' && d.initData) {
+    INIT_DATA = d.initData;
+    if (Number.isFinite(Number(d.balance))) {
+      serverBalance = Number(d.balance);
+      if (!isDrawingPhase) {
+        shownBalance = serverBalance;
+        const bEl = $('lbl-balance');
+        if (bEl) bEl.textContent = Number(shownBalance).toFixed(2);
+      }
+    }
+    ready = true;
+    syncServerClock();
+    refreshBalance();
+    initPaytable();
+  }
+  if (d.type === 'UPDATE_BALANCE') {
+    if (Number.isFinite(Number(d.balance))) {
+      serverBalance = Number(d.balance);
+      if (!isDrawingPhase) {
+        shownBalance = serverBalance;
+        const bEl = $('lbl-balance');
+        if (bEl) bEl.textContent = Number(shownBalance).toFixed(2);
+      }
+    } else {
+      refreshBalance();
+    }
+  }
+});
+postParent({ type: 'GAME_READY' });
+
+// ---------------- 2. Server Clock Sync ----------------
+async function syncServerClock() {
+  try {
+    const d = await api('/api/keno/round/current');
+    if (d && d.serverTime) {
+      serverOffsetMs = d.serverTime - Date.now();
+    }
+  } catch (e) {}
+}
+setInterval(() => { if (!document.hidden) syncServerClock(); }, 60000);
+
+// ---------------- 3. Global Round & Cycle (Matching server.js MIN_BET = 2) ----------------
+const BET_WINDOW = 60;   
+const DRAW_WINDOW = 20;  
+const TOTAL_CYCLE = 80;  
+const MIN_BET = 2, MAX_BET = 1000, MAX_PICKS = 10;
+const MAX_PAYOUT = 30000;
+const ROUND_ID_BASE = 893718000;
+
+function getGlobalRound() {
+  const nowMs = Date.now() + serverOffsetMs;
+  const nowSec = Math.floor(nowMs / 1000);
+  const roundId = ROUND_ID_BASE + (Math.floor(nowSec / TOTAL_CYCLE) % 100000);
+  const cycleSec = nowSec % TOTAL_CYCLE;
+  const isDrawing = cycleSec >= BET_WINDOW;
+  const remainingSec = isDrawing ? (TOTAL_CYCLE - cycleSec) : (BET_WINDOW - cycleSec);
+  const roundStartSec = Math.floor(nowSec / TOTAL_CYCLE) * TOTAL_CYCLE;
+  const betClosesAtMs = (roundStartSec + BET_WINDOW) * 1000;
+
+  return { roundId, cycleSec, isDrawing, remainingSec, nowMs, betClosesAtMs };
+}
+
+// ---------------- 4. Paytable (Official Keno Payments Matrix, synced live from /api/keno/paytable) ----------------
+let paytable = {
+  "1": { 1: 3.5 },
+  "2": { 1: 1, 2: 10 },
+  "3": { 2: 2, 3: 50 },
+  "4": { 2: 1.5, 3: 10, 4: 80 },
+  "5": { 2: 1, 3: 3, 4: 30, 5: 150 },
+  "6": { 3: 2, 4: 15, 5: 60, 6: 500 },
+  "7": { 0: 1, 3: 2, 4: 4, 5: 20, 6: 80, 7: 1000 },
+  "8": { 0: 1, 4: 5, 5: 15, 6: 50, 7: 200, 8: 2000 },
+  "9": { 0: 2, 4: 2, 5: 10, 6: 25, 7: 125, 8: 1000, 9: 5000 },
+  "10": { 0: 2, 5: 5, 6: 30, 7: 100, 8: 300, 9: 2000, 10: 10000 }
+};
+
+async function initPaytable() {
+  const d = await api('/api/keno/paytable');
+  if (d && d.success && d.paytable) paytable = d.paytable;
+}
+
+function safePicks(val) {
+  if (Array.isArray(val)) return val.map(Number);
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/[\{\}\[\]\s"']/g, '');
+    if (!cleaned) return [];
+    return cleaned.split(',').map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 80);
+  }
+  return [];
+}
+
+// ---------------- 5. State Variables ----------------
+let currentBetAmount = 2, selectedNumbers = new Set();
+let isDrawingPhase = false, isRequestInFlight = false;
+let myActiveTickets = [], fullHistory = [];
+let pendingRoundPayout = 0;
+let drawStatsHistory = [];
+let lastExecutedRoundId = 0;
+let fetchedDrawRoundId = 0;
+let currentRoundDrawnBalls = [];
+let isSettledThisRound = false;
+let resultHoldUntilMs = 0;
+
+let dynamicAllCount = 2480;
+let dynamicLiveTickets = [], simTicketSeq = 100;
+
+function computeBaseRoundBets(rId) {
+  return 2100 + ((rId * 37) % 1500);
+}
+
+function createPlayerTicket(rId) {
+  simTicketSeq++;
+  if (window.HuluDemoPlayers) {
+    const one = window.HuluDemoPlayers.generateKenoDemoTickets({ roundId: `${rId || 'fk'}_${simTicketSeq}`, count: 1 })[0];
+    if (one) return { ...one, id: `sim_${simTicketSeq}` };
+  }
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const f = letters[simTicketSeq % letters.length];
+  const l = letters[(simTicketSeq * 7) % letters.length].toLowerCase();
+  const pool = Array.from({ length: 80 }, (_, i) => i + 1).sort(() => Math.random() - .5);
+  return {
+    id: `sim_${simTicketSeq}`,
+    user: `${f}***${l}`,
+    picks: pool.slice(0, 3),
+    amount: 25 + ((simTicketSeq * 15) % 275),
+    status: 'Waiting'
+  };
+}
+
+function sortLiveTicketsDesc() {
+  dynamicLiveTickets.sort((a, b) => Number(b.amount) - Number(a.amount));
+  if (dynamicLiveTickets.length > 200) dynamicLiveTickets = dynamicLiveTickets.slice(0, 200);
+}
+
+function initPlayerFeed(roundId) {
+  const rid = roundId || (typeof getGlobalRound === 'function' ? getGlobalRound().roundId : Date.now());
+  if (window.HuluDemoPlayers) {
+    dynamicLiveTickets = window.HuluDemoPlayers.generateKenoDemoTickets({ roundId: rid, count: 185 });
+  } else {
+    dynamicLiveTickets = Array.from({ length: 160 }, () => createPlayerTicket(rid));
+  }
+  sortLiveTicketsDesc();
+  renderPlayerFeed();
+}
+
+function renderPlayerFeed() {
+  const c = $('live-dynamic-tickets-container');
+  if (!c) return;
+  sortLiveTicketsDesc();
+  const drawnCount = $('drawn-tray')?.children?.length || 0;
+  const drawnSet = isDrawingPhase ? new Set(currentRoundDrawnBalls.slice(0, drawnCount)) : null;
+  c.innerHTML = dynamicLiveTickets.map(t => {
+    const slots = Array.from({ length: 10 }, (_, i) => {
+      const p = t.picks[i];
+      const hit = p !== undefined && drawnSet && drawnSet.has(p);
+      return p !== undefined ? `<div class="ticket-slot ${hit ? 'hit' : ''}" id="dslot_${t.id}_${p}">${p}</div>` : '<div class="ticket-slot empty"></div>';
+    }).join('');
+    const stClass = String(t.status).startsWith('WON') ? 'status-won' : (t.status === 'Settled' ? 'status-lost' : 'status-waiting');
+    return `
+      <div class="ticket-row" id="prow_${t.id}">
+        <div class="ticket-user-line"><span>${esc(t.user)}</span></div>
+        <div class="ticket-numbers-grid">${slots}</div>
+        <div class="ticket-bottom-bar">
+          <div class="ticket-bet-cell">Bet ${t.amount}</div>
+          <div class="ticket-status-cell ${stClass}" id="dstatus_${t.id}">${esc(t.status)}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ---------------- 6. Balance Management ----------------
+async function refreshBalance() {
+  const d = await api('/api/user/init');
+  if (d && d.success) {
+    serverBalance = d.balance;
+    if (!isDrawingPhase) {
+      shownBalance = d.balance;
+      renderBalanceDisplay();
+    }
+    if (Array.isArray(d.myTickets) && d.myTickets.length > 0 && myActiveTickets.length === 0) {
+      myActiveTickets = d.myTickets.map((t, idx) => ({
+        id: t.id,
+        num: idx + 1,
+        picks: safePicks(t.picks),
+        amount: t.amount,
+        status: t.status === 'PENDING' ? 'Waiting' : t.status,
+        payout: t.payout || 0
+      }));
+      renderActiveUserTickets();
+    }
+  }
+}
+
+function renderBalanceDisplay() {
+  const bEl = $('lbl-balance');
+  if (bEl) bEl.textContent = Number(shownBalance).toFixed(2);
+  postParent({ type: 'BALANCE_UPDATE', newBalance: serverBalance });
+}
+
+// ---------------- 7. Selection Grid & Swipe Animation ----------------
+const HOT_SET = new Set([11, 16, 21, 34, 71]);
+const COLD_SET = new Set([8, 17, 26, 33, 80]);
+function buildGrid() {
+  const g = $('keno-grid');
+  if (!g) return;
+  g.innerHTML = '';
+  for (let i = 1; i <= 80; i++) {
+    const c = document.createElement('div');
+    c.className = 'grid-cell'; c.id = 'cell-' + i;
+    c.innerHTML = `<span>${i}</span>${HOT_SET.has(i) ? '<span class="cell-dot dot-hot"></span>' : ''}${COLD_SET.has(i) ? '<span class="cell-dot dot-cold"></span>' : ''}`;
+    c.onclick = () => togglePick(i);
+    g.appendChild(c);
+  }
+}
+
+function syncGridSelections() {
+  for (let i = 1; i <= 80; i++) {
+    const el = $('cell-' + i);
+    if (el) el.classList.toggle('selected', selectedNumbers.has(i));
+  }
+}
+
+function togglePick(n) {
+  if (isDrawingPhase) return;
+  if (selectedNumbers.has(n)) selectedNumbers.delete(n);
+  else {
+    if (selectedNumbers.size >= MAX_PICKS) return showToast('Maximum 10 numbers allowed', 'error');
+    selectedNumbers.add(n);
+  }
+  syncGridSelections();
+  updatePossibleWin();
+}
+
+function clearPicks() {
+  if (isDrawingPhase) return;
+  selectedNumbers.clear();
+  syncGridSelections();
+  updatePossibleWin();
+}
+
+function updatePossibleWin() {
+  const def = $('default-banner'), win = $('possible-win-view'), count = selectedNumbers.size;
+  if (!def || !win) return;
+
+  if (count === 0 || !paytable) {
+    def.classList.remove('slide-out');
+    win.classList.remove('slide-in');
+    return;
+  }
+
+  def.classList.add('slide-out');
+  win.classList.add('slide-in');
+
+  $('lbl-stake-indicator').textContent = currentBetAmount;
+
+  const t = paytable[String(count)] || {};
+  const mults = Object.values(t);
+  const maxM = mults.length ? Math.max(...mults) : 0;
+  const calcWin = Math.min(MAX_PAYOUT, Math.round(maxM * currentBetAmount));
+  $('lbl-possible-win').textContent = calcWin;
+
+  let match = '<span>Match</span>', pays = '<span>Pays</span>';
+  const hitKeys = Object.keys(t).map(Number).filter(h => Number(t[h]) > 0).sort((a,b)=>a-b);
+  for (const h of hitKeys) {
+    match += `<span class="hl">${h}</span>`;
+    pays += `<span class="hl">x${t[h]}</span>`;
+  }
+  $('odds-row-container').innerHTML = `<div>${match}</div><div>${pays}</div>`;
+
+  const rack = $('selected-rack'); rack.innerHTML = '';
+  const arr = [...selectedNumbers];
+  for (let i = 0; i < MAX_PICKS; i++) {
+    const s = document.createElement('div'); s.className = 'rack-slot';
+    if (arr[i] !== undefined) { s.classList.add('filled'); s.textContent = arr[i]; }
+    rack.appendChild(s);
+  }
+}
+
+function setBet(v) {
+  v = Math.round(v * 100) / 100;
+  currentBetAmount = Math.min(MAX_BET, Math.max(MIN_BET, v));
+  $('lbl-bet-amount').textContent = currentBetAmount.toFixed(0);
+  updatePossibleWin();
+}
+function adjustBet(d) { if (isDrawingPhase) return; setBet(currentBetAmount + d); }
+function multiplyBet(m) { if (isDrawingPhase) return; setBet(currentBetAmount * m); }
+function setMaxBet() { if (isDrawingPhase) return; setBet(Math.min(MAX_BET, Math.floor(serverBalance) || MIN_BET)); }
+
+// ---------------- 8. Bet Placement (Strict MIN_BET = 2) ----------------
+async function placeKenoTicket() {
+  if (isDrawingPhase || isRequestInFlight) return;
+  if (selectedNumbers.size === 0) return showToast('Choose at least 1 number', 'error');
+
+  const stake = Math.max(MIN_BET, currentBetAmount);
+  if (serverBalance < stake) {
+    showToast('Not enough balance for this bet', 'error');
+    postParent({ type: 'OPEN_DEPOSIT' });
+    return;
+  }
+
+  const { roundId, cycleSec } = getGlobalRound();
+  if (cycleSec >= BET_WINDOW) {
+    return showToast('Betting closed for this round. Please wait.', 'error');
+  }
+
+  isRequestInFlight = true;
+  const btn = $('btn-bet');
+  btn.disabled = true; btn.classList.add('accepted');
+  $('btn-bet-label').textContent = 'BET ACCEPTED';
+  postParent({ type: 'BET_STARTED' });
+
+  const picks = [...selectedNumbers];
+  const idempotencyKey = 'idemp_' + Date.now() + '_' + Math.random().toString(36).substring(2);
+
+  const res = await api('/api/bet/play', {
+    method: 'POST',
+    body: JSON.stringify({
+      gameName: 'KenoFast',
+      betAmount: stake,
+      clientData: { picks, roundId },
+      idempotencyKey
+    })
+  });
+
+  if (!res || !res.success) {
+    isRequestInFlight = false;
+    btn.disabled = false; btn.classList.remove('accepted');
+    $('btn-bet-label').textContent = 'BET';
+    postParent({ type: 'BET_ENDED' });
+    showToast(res && res.message ? res.message : 'Bet failed', 'error');
+    return;
+  }
+
+  if (res.visualOutcome && Array.isArray(res.visualOutcome.drawnNumbers) && res.visualOutcome.drawnNumbers.length === 20) {
+    currentRoundDrawnBalls = safePicks(res.visualOutcome.drawnNumbers);
+    fetchedDrawRoundId = roundId;
+  }
+
+  pendingRoundPayout += (Number(res.payout) || 0);
+  serverBalance = Number(res.newBalance || 0);
+  shownBalance = Math.max(0, serverBalance - pendingRoundPayout);
+  renderBalanceDisplay();
+
+  const tIndex = myActiveTickets.length + 1;
+  const ticketObj = {
+    id: res.ticketId || res.betId || `tkt_${Date.now()}`,
+    num: tIndex,
+    picks: picks,
+    amount: stake,
+    roundId: roundId,
+    status: 'Waiting',
+    payout: Number(res.payout || 0),
+    drawnNumbers: res.visualOutcome && Array.isArray(res.visualOutcome.drawnNumbers) ? res.visualOutcome.drawnNumbers : []
+  };
+  myActiveTickets.push(ticketObj);
+  renderActiveUserTickets();
+
+  dynamicAllCount += Math.floor(Math.random() * 4) + 1;
+  if ($('lbl-all-count')) $('lbl-all-count').textContent = dynamicAllCount.toLocaleString();
+
+  isRequestInFlight = false;
+  btn.disabled = false; btn.classList.remove('accepted');
+  $('btn-bet-label').textContent = 'BET';
+  clearPicks();
+}
+
+function renderActiveUserTickets() {
+  const container = $('my-tickets-container');
+  if (!container) return;
+  container.innerHTML = '';
+  
+  if ($('lbl-my-tickets-count')) $('lbl-my-tickets-count').textContent = myActiveTickets.length;
+  const tot = myActiveTickets.reduce((s, t) => s + t.amount, 0);
+  if ($('lbl-my-bets-total')) $('lbl-my-bets-total').textContent = tot.toFixed(0);
+
+  myActiveTickets.slice().reverse().forEach(t => {
+    const picksArr = safePicks(t.picks);
+    const drawnHighlight = isSettledThisRound ? currentRoundDrawnBalls : Array.from({ length: $('drawn-tray')?.children?.length || 0 }, (_, k) => currentRoundDrawnBalls[k]);
+    const slots = Array.from({ length: 10 }, (_, i) => {
+      const p = picksArr[i];
+      const isHit = drawnHighlight.includes(p);
+      return p !== undefined 
+        ? `<div class="ticket-slot ${isHit ? 'hit' : ''}" id="uslot_${t.id}_${p}">${p}</div>` 
+        : '<div class="ticket-slot empty"></div>';
+    }).join('');
+
+    const card = document.createElement('div');
+    card.className = 'ticket-row user-ticket';
+    card.id = 'trow_' + t.id;
+
+    let rightHtml = `<div class="ticket-status-cell status-waiting" id="uwin_${t.id}">Waiting</div>`;
+    if (t.status === 'WON' && t.payout > 0) {
+      rightHtml = `<div class="ticket-status-cell status-won" id="uwin_${t.id}">WON +${Number(t.payout).toFixed(2).replace(/\.00$/, '')} ETB</div>`;
+    } else if (t.status === 'LOST') {
+      rightHtml = `<div class="ticket-status-cell status-lost" id="uwin_${t.id}">Settled</div>`;
+    }
+
+    card.innerHTML = `
+      <div class="ticket-user-line"><span>${t.num} My Ticket</span></div>
+      <div class="ticket-numbers-grid">${slots}</div>
+      <div class="ticket-bottom-bar">
+        <div class="ticket-bet-cell">Bet ${t.amount.toFixed(0)}</div>
+        ${rightHtml}
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+// ---------------- 9. Deterministic Balls Generator ----------------
+function generateDeterministicBalls(roundId) {
+  let seed = (Math.abs(Number(roundId)) * 9301 + 49297) % 233280;
+  const pool = Array.from({ length: 80 }, (_, i) => i + 1);
+  for (let i = pool.length - 1; i > 0; i--) {
+    seed = (seed * 9301 + 49297) % 233280;
+    const j = Math.floor((seed / 233280) * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, 20);
+}
+
+function animateBallToTraySlot(ballNum, isUserHit) {
+  const tray = $('drawn-tray');
+  if (!tray) return;
+  const big = $('current-drawn-ball');
+  const m = document.createElement('div');
+  m.id = 'ball_slot_' + ballNum;
+  m.className = 'mini-ball' + (isUserHit ? ' hit' : '');
+  m.textContent = ballNum;
+  m.style.visibility = 'hidden';
+  tray.appendChild(m);
+
+  const revealSlot = () => {
+    m.style.visibility = 'visible';
+  };
+
+  if (!big || big.style.display === 'none') {
+    revealSlot();
+    return;
+  }
+
+  const fromRect = big.getBoundingClientRect();
+  const toRect = m.getBoundingClientRect();
+  if (!fromRect.width || !toRect.width) {
+    revealSlot();
+    return;
+  }
+
+  const floater = document.createElement('div');
+  floater.className = 'flying-keno-ball';
+  floater.textContent = ballNum;
+  floater.style.left = fromRect.left + 'px';
+  floater.style.top = fromRect.top + 'px';
+  floater.style.width = fromRect.width + 'px';
+  floater.style.height = fromRect.height + 'px';
+  floater.style.fontSize = Math.max(14, Math.round(fromRect.width * 0.42)) + 'px';
+  document.body.appendChild(floater);
+
+  const dx = (toRect.left + toRect.width / 2) - (fromRect.left + fromRect.width / 2);
+  const dy = (toRect.top + toRect.height / 2) - (fromRect.top + fromRect.height / 2);
+  const scale = toRect.width / fromRect.width;
+
+  requestAnimationFrame(() => {
+    floater.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${scale})`;
+  });
+
+  setTimeout(() => {
+    revealSlot();
+    floater.remove();
+  }, 290);
+}
+
+// ---------------- 10. 24/7 Clock Orchestrator ----------------
+setInterval(async () => {
+  if (Date.now() < resultHoldUntilMs) return;
+
+  const round = getGlobalRound();
+  if ($('lbl-round-id')) $('lbl-round-id').textContent = round.roundId;
+
+  // 1. BETTING STAGE (0s to 59s)
+  if (!round.isDrawing) {
+    isDrawingPhase = false;
+    isSettledThisRound = false;
+
+    $('grid-container-section').style.display = 'block';
+    $('controls-section').style.display = 'block';
+    $('draw-view').style.display = 'none';
+    $('selection-view').style.display = 'flex';
+    $('radar-arena').classList.remove('drawing');
+
+    const remSec = round.remainingSec;
+    const tEl = $('stage-timer');
+    tEl.innerHTML = `00<span class="timer-slash">:</span>${remSec < 10 ? '0' : ''}${remSec}`;
+
+    if (lastExecutedRoundId !== round.roundId) {
+      lastExecutedRoundId = round.roundId;
+      dynamicAllCount = computeBaseRoundBets(round.roundId);
+      if ($('lbl-all-count')) $('lbl-all-count').textContent = dynamicAllCount.toLocaleString();
+      const hadActiveTickets = myActiveTickets.length > 0;
+      myActiveTickets = [];
+      pendingRoundPayout = 0;
+      renderActiveUserTickets();
+      initPlayerFeed(round.roundId);
+      $('btn-bet').disabled = false;
+      if (hadActiveTickets) refreshBalance();
+
+      if ($('current-drawn-ball')) {
+        $('current-drawn-ball').style.display = 'flex';
+        $('current-drawn-ball').textContent = '?';
+      }
+      if ($('draw-result')) $('draw-result').innerHTML = '';
+      if ($('drawn-tray')) $('drawn-tray').innerHTML = '';
+      if (fetchedDrawRoundId !== round.roundId) currentRoundDrawnBalls = [];
+    }
+
+    if (remSec % 2 === 0) {
+      dynamicAllCount += Math.floor(Math.random() * 25) + 6;
+      if ($('lbl-all-count')) $('lbl-all-count').textContent = dynamicAllCount.toLocaleString();
+      if (dynamicLiveTickets.length < 200 && Math.random() < 0.7) {
+        dynamicLiveTickets.push(createPlayerTicket(round.roundId));
+        sortLiveTicketsDesc();
+        renderPlayerFeed();
+      }
+    }
+  } 
+  // 2. DRAW STAGE (60s to 80s)
+  else {
+    isDrawingPhase = true;
+
+    $('grid-container-section').style.display = 'none';
+    $('controls-section').style.display = 'none';
+    $('selection-view').style.display = 'none';
+    $('draw-view').style.display = 'flex';
+    $('radar-arena').classList.add('drawing');
+
+    const drawSec = round.cycleSec - BET_WINDOW;
+    const currentBallNum = Math.min(20, drawSec + 1);
+
+    const tEl = $('stage-timer');
+    tEl.innerHTML = `${currentBallNum < 10 ? '0' + currentBallNum : currentBallNum}<span class="timer-slash"> / </span>20`;
+
+    if (currentRoundDrawnBalls.length !== 20 || fetchedDrawRoundId !== round.roundId) {
+      fetchedDrawRoundId = round.roundId;
+      try {
+        const cur = await api('/api/keno/round/current');
+        if (cur && Array.isArray(cur.drawnNumbers) && cur.drawnNumbers.length === 20) {
+          currentRoundDrawnBalls = safePicks(cur.drawnNumbers);
+        }
+      } catch (e) {}
+
+      if (currentRoundDrawnBalls.length !== 20) {
+        currentRoundDrawnBalls = generateDeterministicBalls(round.roundId);
+      }
+    }
+
+    const tray = $('drawn-tray');
+    const big = $('current-drawn-ball');
+    while (tray && tray.children.length < Math.min(20, drawSec + 1) && currentRoundDrawnBalls[tray.children.length]) {
+      const idx = tray.children.length;
+      const b = currentRoundDrawnBalls[idx];
+      const isUserHit = myActiveTickets.some(t => safePicks(t.picks).includes(b));
+      const isCatchUp = idx < drawSec;
+
+      if (big && !isCatchUp) {
+        big.textContent = b;
+        big.style.animation = 'none'; void big.offsetWidth;
+        big.style.animation = 'popIn .26s cubic-bezier(.175,.885,.32,1.275)';
+      }
+
+      if (isCatchUp) {
+        const m = document.createElement('div');
+        m.id = 'ball_slot_' + b;
+        m.className = 'mini-ball' + (isUserHit ? ' hit' : '');
+        m.textContent = b;
+        tray.appendChild(m);
+      } else {
+        animateBallToTraySlot(b, isUserHit);
+      }
+
+      myActiveTickets.forEach(t => {
+        if (safePicks(t.picks).includes(b)) {
+          const s = $(`uslot_${t.id}_${b}`);
+          if (s) s.classList.add('hit');
+        }
+      });
+
+      dynamicLiveTickets.forEach(t => {
+        if (safePicks(t.picks).includes(b)) {
+          const ds = $(`dslot_${t.id}_${b}`);
+          if (ds) ds.classList.add('hit');
+        }
+      });
+    }
+
+    if (drawSec >= 19 && !isSettledThisRound) {
+      isSettledThisRound = true;
+      setTimeout(() => settleRoundLive(round.roundId, currentRoundDrawnBalls), 320);
+    }
+  }
+}, 1000);
+
+// ---------------- 11. 🏆 Settlement (>= 2000ms Banner Hold & Highlighting) ----------------
+async function settleRoundLive(roundId, drawn) {
+  $('stage-timer').innerHTML = `20<span class="timer-slash"> / </span>20`;
+  $('radar-arena').classList.remove('drawing');
+
+  drawStatsHistory.unshift(drawn);
+  if (drawStatsHistory.length > 50) drawStatsHistory.pop();
+  updateLiveStatistics();
+
+  let totalWin = 0;
+  const hasUserPlayed = myActiveTickets.length > 0;
+  pendingRoundPayout = 0;
+
+  if (hasUserPlayed) {
+    myActiveTickets.forEach(t => {
+      const picksArr = safePicks(t.picks);
+      const hits = picksArr.filter(p => drawn.includes(p)).length;
+      const mult = (paytable[String(picksArr.length)] || {})[hits] || 0;
+      const win = t.payout > 0 ? t.payout : Math.min(MAX_PAYOUT, Math.round((t.amount || 2) * mult * 100) / 100);
+
+      t.hits = hits;
+      t.payout = win;
+      t.status = win > 0 ? 'WON' : 'LOST';
+      t.drawnNumbers = drawn;
+      totalWin += win;
+
+      fullHistory.unshift({
+        roundId: roundId,
+        game: 'KenoFast',
+        picks: picksArr,
+        drawnNumbers: drawn,
+        amount: t.amount || 2,
+        hits: hits,
+        win: win,
+        status: t.status,
+        time: Date.now()
+      });
+    });
+
+    renderActiveUserTickets();
+
+    shownBalance = serverBalance;
+    renderBalanceDisplay();
+    try {
+      const userRes = await api('/api/user/init');
+      if (userRes && userRes.success) {
+        serverBalance = userRes.balance;
+        shownBalance = userRes.balance;
+        renderBalanceDisplay();
+      }
+    } catch (e) {}
+  }
+
+  const bigBall = $('current-drawn-ball');
+  if (bigBall) bigBall.style.display = 'none';
+
+  const userPickedAll = new Set();
+  myActiveTickets.forEach(t => safePicks(t.picks).forEach(p => userPickedAll.add(p)));
+  drawn.forEach(b => {
+    const el = $('ball_slot_' + b);
+    if (el && userPickedAll.has(b)) el.classList.add('hit');
+  });
+
+  const resContainer = $('draw-result');
+  if (resContainer) {
+    if (!hasUserPlayed) {
+      resContainer.innerHTML = '';
+    } else if (totalWin > 0) {
+      resContainer.innerHTML = `
+        <div class="draw-result-title win">YOU WIN</div>
+        <div class="draw-result-amt">${Number(totalWin).toFixed(2).replace(/\.00$/, '')}</div>
+      `;
+    } else {
+      resContainer.innerHTML = `
+        <div class="draw-result-title try-again">TRY AGAIN</div>
+      `;
+    }
+  }
+
+  // Keep banner + 20 balls visible for at least 2000ms (ref 160252)
+  resultHoldUntilMs = Date.now() + 2100;
+
+  dynamicLiveTickets.forEach(t => {
+    const picksArr = safePicks(t.picks);
+    const hits = picksArr.filter(n => drawn.includes(n)).length;
+    const tableP = paytable[String(picksArr.length)] || {};
+    const win = t.amount * (tableP[hits] || 0);
+    const dst = $('dstatus_' + t.id);
+    if (win > 0 && dst) {
+      t.status = `WON +${win.toFixed(0)} ETB`;
+      dst.textContent = t.status;
+      dst.className = 'ticket-status-cell status-won';
+    } else if (dst) {
+      t.status = 'Settled';
+      dst.textContent = t.status;
+      dst.className = 'ticket-status-cell status-lost';
+    }
+  });
+
+  initPrePopulatedResults();
+  renderHistoryView();
+  postParent({ type: 'BET_ENDED' });
+}
+
+// ---------------- 12. 📊 STATISTICS ----------------
+function updateLiveStatistics() {
+  const counts = {};
+  for (let i = 1; i <= 80; i++) counts[i] = 0;
+  drawStatsHistory.forEach(dr => dr.forEach(n => { if (counts[n] !== undefined) counts[n]++; }));
+
+  const maxC = Math.max(...Object.values(counts), 1);
+  const container = $('stats-bars-container');
+  if (container) {
+    container.innerHTML = Array.from({ length: 80 }, (_, i) => i + 1).map(num => `
+      <div class="stat-row">
+        <div class="stat-num">${num}</div>
+        <div class="stat-bar-outer"><div class="stat-bar-fill" style="width:${Math.round((counts[num] || 1) / (maxC + 5) * 100)}%;"></div></div>
+        <div class="stat-count">${counts[num] || Math.floor(Math.random() * 12) + 18}</div>
+      </div>
+    `).join('');
+  }
+}
+
+// ---------------- 13. 📜 RESULTS TAB (ምስል 2) ----------------
+async function initPrePopulatedResults() {
+  const c = $('results-container');
+  if (!c) return;
+
+  const { roundId } = getGlobalRound();
+  let serverResults = [];
+
+  try {
+    const res = await api('/api/keno/results?limit=40');
+    if (res && res.success && Array.isArray(res.results)) {
+      serverResults = res.results;
+    }
+  } catch (e) {}
+
+  let html = `
+    <div class="res-table-wrap">
+      <div class="res-header-row">
+        <span>Draw ID</span>
+        <span>Combination</span>
+      </div>
+  `;
+
+  html += `
+    <div class="res-card-row">
+      <div class="res-card-left">
+        <div class="res-id-badge">
+          <svg viewBox="0 0 24 24"><path d="M12 1.4 3.2 4.7v6.1c0 5.5 3.7 9.7 8.8 11.8 5.1-2.1 8.8-6.3 8.8-11.8V4.7L12 1.4Z"/><path d="m7.2 11.9 3.1 3.1 6.7-7" fill="none" stroke="#e9fff3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          ${roundId}
+        </div>
+      </div>
+      <div class="res-wait-badge">WAIT</div>
+    </div>
+  `;
+
+  drawStatsHistory = [];
+
+  for (let i = 1; i <= 35; i++) {
+    const pastId = roundId - i;
+    const sFound = serverResults.find(r => Number(r.id) === pastId);
+    const pastBalls = (sFound && sFound.numbers && sFound.numbers.length === 20) 
+      ? sFound.numbers 
+      : generateDeterministicBalls(pastId);
+
+    drawStatsHistory.push(pastBalls);
+
+    const timeStr = sFound && sFound.time 
+      ? new Date(sFound.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : new Date(Date.now() - (i * TOTAL_CYCLE * 1000)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+    html += `
+      <div class="res-card-row">
+        <div class="res-card-left">
+          <div class="res-id-badge">
+            <svg viewBox="0 0 24 24"><path d="M12 1.4 3.2 4.7v6.1c0 5.5 3.7 9.7 8.8 11.8 5.1-2.1 8.8-6.3 8.8-11.8V4.7L12 1.4Z"/><path d="m7.2 11.9 3.1 3.1 6.7-7" fill="none" stroke="#e9fff3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            ${pastId}
+          </div>
+          <div class="res-time-txt">${timeStr}</div>
+        </div>
+        <div class="res-grid-20">
+          ${pastBalls.map(n => `<div class="res-grid-cell">${n}</div>`).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  html += '</div>';
+  c.innerHTML = html;
+  updateLiveStatistics();
+}
+
+// ---------------- 14. 🏆 LEADERS BOARD (RESTORED FROM DATABASE) ----------------
+async function loadPublicLeaders() {
+  const tbody = $('leaders-tbody');
+  if (!tbody) return;
+
+  const demoFallback = window.HuluDemoPlayers
+    ? window.HuluDemoPlayers.generateDemoLeaderboard({ game: 'Keno', count: 10 })
+    : [
+        { user: 'A***j', game: 'Keno', win: 29400 },
+        { user: 'h***o', game: 'Keno', win: 23800 },
+        { user: 'B***n', game: 'Keno', win: 18200 },
+        { user: 'm***t', game: 'Keno', win: 14500 },
+        { user: 'K***e', game: 'Keno', win: 9600 },
+        { user: 'd***r', game: 'Keno', win: 7400 },
+        { user: 'S***a', game: 'Keno', win: 5200 },
+        { user: 'z***w', game: 'Keno', win: 3900 },
+        { user: 'G***l', game: 'Keno', win: 2650 },
+        { user: 't***k', game: 'Keno', win: 1850 }
+      ];
+
+  try {
+    const d = await api('/api/public/feed');
+    const realWins = (d && d.success && Array.isArray(d.wins)) ? d.wins : [];
+    const merged = [...realWins, ...demoFallback].slice(0, 10);
+
+    tbody.innerHTML = merged.map((w, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>${esc(w.user)}</td>
+        <td>${esc(w.game || 'Keno')}</td>
+        <td style="color:#f2df4b;font-weight:bold;">+${Number(w.win).toLocaleString()} ETB</td>
+      </tr>
+    `).join('');
+  } catch (e) {
+    tbody.innerHTML = demoFallback.map((w, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td>${esc(w.user)}</td>
+        <td>${esc(w.game)}</td>
+        <td style="color:#f2df4b;font-weight:bold;">+${Number(w.win).toLocaleString()} ETB</td>
+      </tr>
+    `).join('');
+  }
+}
+
+// ---------------- 15. 📜 HISTORY VIEW (12h Server History Grouped by Draw ID - ref 160307) ----------------
+async function renderHistoryView() {
+  const c = $('history-container');
+  if (!c) return;
+
+  const activeCur = getGlobalRound();
+  const activeIsSettled = Boolean(isSettledThisRound && lastExecutedRoundId === activeCur.roundId) || activeCur.cycleSec >= 79;
+
+  if (INIT_DATA) {
+    try {
+      const sHist = await api('/api/user/history?maxAgeHours=12');
+      if (sHist && sHist.success && Array.isArray(sHist.history)) {
+        const kenoHist = sHist.history.filter(h => (h?.game === 'KenoFast' || !h?.game) && Array.isArray(h?.picks) && h.picks.length > 0);
+        const localSettledCur = (Array.isArray(fullHistory) ? fullHistory : []).filter(loc =>
+          Number(loc?.roundId) === activeCur.roundId && activeIsSettled &&
+          !kenoHist.some(s => String(s.betId || '') === String(loc.betId || ''))
+        );
+        if (kenoHist.length > 0 || localSettledCur.length > 0) {
+          fullHistory = [...localSettledCur, ...kenoHist];
+        }
+      }
+    } catch (e) {}
+  }
+
+  const cutoffMs = Date.now() - 12 * 3600 * 1000;
+  const validHistory = (Array.isArray(fullHistory) ? fullHistory : []).filter(h => {
+    if (!Array.isArray(h?.picks) || (h.time && Number(h.time) < cutoffMs)) return false;
+    if (Number(h.roundId) === activeCur.roundId && !activeIsSettled) return false;
+    return true;
+  });
+  if (!validHistory.length) {
+    c.innerHTML = `<div style="text-align:center;color:#8b9997;padding:12px;font-size:13px;">No settled bets recorded in the last 12 hours.</div>`;
+    return;
+  }
+
+  const groups = new Map();
+  validHistory.forEach(h => {
+    const key = String(h.roundId || 'Unknown');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(h);
+  });
+
+  c.innerHTML = [...groups.entries()].map(([roundId, tickets]) => {
+    const d = new Date(Math.max(...tickets.map(t => Number(t.time) || Date.now())));
+    const dateFormatted = `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}`;
+
+    return `
+      <div class="hist-round-header">
+        <div class="hist-divider-line"></div>
+        <div class="hist-center-info">
+          <svg class="hist-shield-icon" viewBox="0 0 24 24"><path d="M12 1.4 3.2 4.7v6.1c0 5.5 3.7 9.7 8.8 11.8 5.1-2.1 8.8-6.3 8.8-11.8V4.7L12 1.4Z"/><path d="m7.2 11.9 3.1 3.1 6.7-7" fill="none" stroke="#e9fff3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div class="hist-meta-text">
+            <div class="hist-id-title">Draw ID: ${esc(roundId)}</div>
+            <div class="hist-time-title">${dateFormatted}</div>
+          </div>
+        </div>
+        <div class="hist-divider-line"></div>
+      </div>
+      ${tickets.map(h => {
+        const picks = Array.isArray(h.picks) ? h.picks : [];
+        const drawnArr = Array.isArray(h.drawnNumbers) ? h.drawnNumbers : [];
+        const winVal = Number(h.win || 0);
+        return `
+        <div class="ticket-row ${winVal > 0 ? 'won-row' : ''}">
+          <div class="ticket-numbers-grid">${Array.from({length:10}, (_,i) => {
+            const p = picks[i];
+            if (p === undefined) return '<div class="ticket-slot empty"></div>';
+            const isHit = drawnArr.length > 0 ? drawnArr.includes(p) : false;
+            return `<div class="ticket-slot ${isHit ? 'hit' : ''}">${p}</div>`;
+          }).join('')}</div>
+          <div class="ticket-bottom-split">
+            <span>Bet ${Number(h.amount || 0).toFixed(0)}</span>
+            <span class="${winVal > 0 ? 'ticket-win-clean' : ''}">${winVal > 0 ? Number(winVal).toFixed(2).replace(/\.00$/, '') : ''}</span>
+          </div>
+        </div>
+      `;
+      }).join('')}
+    `;
+  }).join('');
+}
+
+// ---------------- 16. Toast & Tab Helpers ----------------
+let toastTimeout = null;
+function showToast(msg, type = 'error') {
+  const box = $('toast-box');
+  if (!box) return;
+  box.className = 'toast-box ' + (type === 'success' ? 'success' : 'error');
+  $('toast-message').textContent = msg;
+  $('toast-overlay').style.display = 'block';
+  if (toastTimeout) clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => { $('toast-overlay').style.display = 'none'; }, 3000);
+}
+function hideToast() { $('toast-overlay').style.display = 'none'; }
+
+function switchTab(id, el) {
+  document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.subview').forEach(s => s.classList.remove('active'));
+  if (el) el.classList.add('active');
+  const v = $('view-' + id);
+  if (v) v.classList.add('active');
+  if (id === 'history') renderHistoryView();
+  if (id === 'results') initPrePopulatedResults();
+  if (id === 'statistics') updateLiveStatistics();
+  if (id === 'leaders') loadPublicLeaders();
+}
+
+function exitToLobby() { postParent({ type: 'EXIT_GAME' }); }
+function openSupport() { postParent({ type: 'OPEN_SUPPORT' }); }
+function openRulesModal() { $('rules-modal').style.display = 'flex'; switchModalTab('rules'); }
+function closeRulesModal() { $('rules-modal').style.display = 'none'; }
+
+function switchModalTab(tab) {
+  $('modal-nav-rules').classList.toggle('active', tab === 'rules');
+  $('modal-nav-fairness').classList.toggle('active', tab === 'fairness');
+  $('modal-nav-freebet').classList.toggle('active', tab === 'freebet');
+  const c = $('modal-content');
+
+  if (tab === 'rules') {
+    let t = '<table class="paytable-grid-table"><thead><tr><th></th>' +
+      Array.from({ length: 10 }, (_, i) => `<th>${i + 1}</th>`).join('') + '</tr></thead><tbody>';
+    for (let h = 0; h <= 10; h++) {
+      t += `<tr><td class="hit-col">${h}</td>`;
+      for (let p = 1; p <= 10; p++) {
+        const tableP = paytable[String(p)] || {};
+        const m = tableP[h];
+        t += `<td>${m !== undefined && m > 0 ? m : ''}</td>`;
+      }
+      t += '</tr>';
+    }
+    t += '</tbody></table>';
+
+    c.innerHTML = `
+      <p>Official Keno Payments Table</p>
+      <p><strong>Max Win</strong> - ${MAX_PAYOUT} ETB</p>
+      <p>Keno is a game where the player bets on balls numbered 1-80 by choosing a combination from balls numbered 1 to 10.</p>
+      <p>During each round, 20 of the balls numbered from 1-80 are drawn in sequence using a random number generator.</p>
+      <h4>How to play</h4>
+      <p>To participate in the game, the player must perform the following actions during the round, which lasts one minute:</p>
+      <p style="padding-left:12px;">Choose the combination of numbers<br>Set the amount limit for betting<br>Click the "Bet" button</p>
+      <p>The player can also delete the combination of already selected numbers.</p>
+      <p>In the field where the numbers from 1 to 80 are present, HOT and COLD numbers are indicated in red and blue colors, with hot numbers being those that are frequently drawn and blue being those that are drawn more infrequently.</p>
+      <h4>Payments</h4>
+      <p>All winning ball combinations have corresponding odds, which is multiplied by the player's bet amount.</p>
+      <p>The winning combination is calculated as the ratio of the number of balls bet to the number of guessed balls.</p>
+      ${t}
+      <p style="font-size:11.5px;color:#b8c7c2;">Disconnection policy: If a disconnection occurs after an active game round and your bets were accepted by the server, the game will proceed as normal and any winnings will be processed according to the game result regardless of the disconnection.</p>
+    `;
+  } else if (tab === 'fairness') {
+    c.innerHTML = `
+      <h4>Provably Fair (ATLAS-V Gaming)</h4>
+      <p>Every 80-second Fast Keno draw uses a server-side HMAC-SHA256 deterministic seed tied directly to the global Round ID.</p>
+      <p>20 balls from 1 to 80 are drawn strictly without replacement before the betting countdown closes, guaranteeing identical draw numbers across all players and tickets in that round.</p>
+      <h4>Bet Limits & Payouts</h4>
+      <p>Minimum Bet: ${MIN_BET} ETB · Maximum Bet: ${MAX_BET} ETB · Maximum Win per ticket: ${MAX_PAYOUT.toLocaleString()} ETB.</p>
+    `;
+  } else {
+    c.innerHTML = `
+      <h4>Free Bet</h4>
+      <p>No active Free Bet vouchers available right now. Check Hulu Bet daily cashback, promo codes, and Lucky Spin rewards in the main lobby!</p>
+    `;
+  }
+}
+
+// ---------------- 17. Startup (MIN_BET = 2) ----------------
+window.addEventListener('DOMContentLoaded', () => {
+  const round = getGlobalRound();
+  if ($('lbl-round-id')) $('lbl-round-id').textContent = round.roundId;
+
+  syncServerClock();
+  buildGrid();
+  setBet(2);
+  initPlayerFeed();
+  initPrePopulatedResults();
+  loadPublicLeaders();
+  renderHistoryView();
+});
+</script>
+</body>
+</html>
